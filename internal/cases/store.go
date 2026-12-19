@@ -1,0 +1,182 @@
+// Package cases stores originals separately from the rebuildable column index.
+package cases
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type Case struct {
+	ID        string
+	Name      string
+	Created   time.Time
+	Sources   []Source
+	Fields    []string
+	Total     int64
+	View      View
+	StaleRule bool
+}
+type Source struct {
+	ID, Name, SHA256 string
+	Size, Count      int64
+}
+type View struct {
+	Notes           string
+	Columns, Charts []string
+	Filter          Filter
+	Rules           []Rule
+	Raw             bool
+}
+type Rule struct{ Name, Kind, Source string }
+
+var validID = regexp.MustCompile("^[a-z2-7]{26}$")
+
+func NewID() string { return strings.ToLower(rand.Text()) }
+
+type Store struct{ Root string }
+
+func (s Store) Open(id string) (*sql.DB, error) {
+	if !validID.MatchString(id) {
+		return nil, errors.New("identificador de caso inválido")
+	}
+	p := filepath.Join(s.Root, id, "index.db")
+	if _, err := os.Stat(p); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.ToSlash(p)+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-16384)")
+	if err == nil {
+		db.SetMaxOpenConns(3)
+	}
+	return db, err
+}
+
+func (s Store) Create(ctx context.Context, name string, view View, load func(string, *sql.DB) error) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 240 {
+		return "", errors.New("nombre vacío o demasiado largo")
+	}
+	id := NewID()
+	tmp, err := os.MkdirTemp(s.Root, ".new-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	db, err := sql.Open("sqlite", filepath.ToSlash(filepath.Join(tmp, "index.db")))
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	_, err = db.ExecContext(ctx, `
+ PRAGMA journal_mode=WAL;
+ CREATE TABLE info(name TEXT, created TEXT, view BLOB);
+ CREATE TABLE sources(id TEXT PRIMARY KEY, name TEXT, sha TEXT, size INTEGER, n INTEGER);
+ CREATE TABLE fields(name TEXT PRIMARY KEY);
+ CREATE TABLE blocks(id INTEGER PRIMARY KEY, source TEXT, member TEXT, first INTEGER,n INTEGER,lo INTEGER,hi INTEGER);
+ CREATE TABLE cols(block INTEGER,k TEXT,data BLOB,PRIMARY KEY(block,k)) WITHOUT ROWID;
+ CREATE TABLE matches(rule TEXT,block INTEGER,mask BLOB,PRIMARY KEY(rule,block)) WITHOUT ROWID;
+ CREATE TABLE runs(rule TEXT PRIMARY KEY, upto INTEGER,count INTEGER);
+ `)
+	if err != nil {
+		return "", err
+	}
+	buf, err := json.Marshal(view)
+	if err != nil {
+		return "", err
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO info VALUES(?,?,?)", name, time.Now().UTC().Format(time.RFC3339Nano), buf); err != nil {
+		return "", err
+	}
+	if load != nil {
+		if err = load(tmp, db); err != nil {
+			return "", err
+		}
+	}
+	if err = db.Close(); err != nil {
+		return "", err
+	}
+	return id, os.Rename(tmp, filepath.Join(s.Root, id))
+}
+
+func Info(ctx context.Context, db *sql.DB, id string) (c Case, err error) {
+	c.ID = id
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	var data []byte
+	var created string
+	if err = tx.QueryRowContext(ctx, "SELECT * FROM info").Scan(&c.Name, &created, &data); err != nil {
+		return
+	}
+	if c.Created, err = time.Parse(time.RFC3339Nano, created); err != nil {
+		return
+	}
+	if err = json.Unmarshal(data, &c.View); err != nil {
+		return
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT * FROM sources ORDER BY rowid")
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var src Source
+		if err = rows.Scan(&src.ID, &src.Name, &src.SHA256, &src.Size, &src.Count); err != nil {
+			return
+		}
+		c.Sources = append(c.Sources, src)
+		c.Total += src.Count
+	}
+	if err = rows.Err(); err != nil {
+		return
+	}
+	if c.View.Filter.Rule != "" {
+		if err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM runs WHERE rule=? AND upto=?)", c.View.Filter.Rule, c.Total).Scan(&c.StaleRule); err != nil {
+			return
+		}
+		if c.StaleRule {
+			c.View.Filter.Rule = ""
+		}
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT name FROM fields ORDER BY name")
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			return
+		}
+		c.Fields = append(c.Fields, key)
+	}
+	return c, rows.Err()
+}
+
+func Save(ctx context.Context, db *sql.DB, v View) error {
+	if len(v.Columns) > maxFields || len(v.Charts) > 12 || len(v.Filter.Equals) > 64 || v.Filter.From < -62135596800 || v.Filter.To < -62135596800 || v.Filter.From > 253402300799 || v.Filter.To > 253402300799 {
+		return errors.New("vista fuera de los límites permitidos")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(data) > 2<<20 {
+		return fmt.Errorf("vista demasiado grande")
+	}
+	_, err = db.ExecContext(ctx, "UPDATE info SET view=?", data)
+	return err
+}

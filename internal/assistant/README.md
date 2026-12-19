@@ -1,0 +1,25 @@
+# Asistente de investigación
+
+Usa un proveedor compatible con [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), con modo JSON y `max_completion_tokens`. La URL es la de la petición completa.
+
+- Para un modelo de [Ollama](https://docs.ollama.com/api/openai-compatibility) ya instalado, indica `http://127.0.0.1:11434/v1/chat/completions`, su nombre local y deja la clave vacía.
+- Para OpenAI, indica `https://api.openai.com/v1/chat/completions`, el modelo y tu clave. Revisa las condiciones del proveedor antes de compartir datos.
+- Un servidor compartido requiere `LOGANALYSIS_AI_ENDPOINT`. Esta variable fija el único destino permitido. Para una red privada aislada puede ser `http://ollama:11434/v1/chat/completions`. Elige HTTPS si hay datos o claves sensibles. Sin esa variable solo se admite HTTP hacia loopback. Se rechazan redirecciones, parámetros y credenciales en la URL.
+
+## Qué se comparte
+
+La vista previa se prepara en el servidor de LogAnalysis sin contactar al proveedor. Al confirmar, el servidor verifica que el cuerpo y el destino coinciden con la vista previa y envía el JSON por POST. La clave se emplea en la cabecera de autorización. Este módulo no guarda claves, historial ni respuestas en disco.
+
+El contexto del caso incluye el total filtrado, hasta 80 nombres de campos y hasta 10 valores frecuentes por fabricante, acción, protocolo, IP de origen y destino, y puerto de destino. **Las IP, los nombres de campos y la conversación pueden identificar personas o sistemas.** Revisa el cuerpo antes de confirmar. La aplicación no incorpora eventos originales al contexto. Si pegas uno en la pregunta, irá con ella.
+
+Las frecuencias por campo se calculan de forma independiente. Para estudiar una combinación, filtra la tabla primero. La IA propone columnas, hasta tres filtros de igualdad con valores observados y hasta cuatro gráficos por campo. Solo se admiten campos del resumen. No se ejecutan código, consultas SQL ni herramientas del modelo. Contrasta sus conclusiones con los registros originales.
+
+## Presupuesto y RTK
+
+Se conservan los últimos tres turnos, con hasta 400 bytes por pregunta anterior y 800 por respuesta anterior. La pregunta actual admite 2400 bytes. Se limita la petición a 24 KiB, la generación a 1000 tokens y la respuesta a 128 KiB y 90 segundos. Los contadores de tokens proceden de `usage` cuando el proveedor los facilita. El ahorro indicado en bytes compara el cuerpo con otro que usa los mismos agregados en JSON compacto.
+
+`go run ./cmd/package -os linux -arch amd64` empaqueta [RTK OSS 1.4.0](https://github.com/rtk-ai/rtk/releases/tag/v1.4.0) en la [edición Apache 2.0](https://github.com/rtk-ai/rtk/blob/develop/docs/guide/resources/editions.md). También admite Windows amd64, Linux arm64 y macOS (`darwin`) amd64 y arm64. La compilación descarga y verifica el archivo y el binario. Extrae los archivos del ZIP juntos.
+
+El asistente comprueba el SHA-256 del binario junto a LogAnalysis. Ejecuta exclusivamente `rtk json -` por entrada estándar con los recuentos, telemetría y recuperación desactivadas y seguimiento en memoria. Si falta RTK, caduca a los dos segundos o altera valores, se usa JSON compacto nativo. La marca `rtk` indica si se utilizó su salida.
+
+Desde la raíz, `go test ./internal/assistant ./cmd/package` usa datos sintéticos y una API de prueba. Para exigir RTK en la prueba de integración, compila con `go test -c -o <ruta_junto_a_rtk> ./internal/assistant` y ejecuta ese binario de prueba con `TEST_RTK=1`.

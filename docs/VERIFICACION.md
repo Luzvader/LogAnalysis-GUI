@@ -1,0 +1,65 @@
+# Verificación de LogAnalysis 0.1
+
+Pruebas del 19 de diciembre de 2026 en Windows amd64, Ryzen 7 5800X, 32 GiB de RAM y Go 1.27.5. Se usaron directorios temporales separados, datos sintéticos y muestras públicas. Ningún archivo de laboratorio ni credencial se incluye en el repositorio.
+
+## Resultado
+
+| Comprobación | Resultado |
+|---|---|
+| Go, siete paquetes, con UCI habilitado | 103 pruebas y subpruebas aprobadas, cero fallos y cero omisiones |
+| Dependencias y análisis estático | `go mod verify`, `go vet ./...` y `node --check web/app.js` correctos |
+| Navegador | Edge sin escritorio en Windows, 1440 × 900 y comprobación de desbordamiento a 390 × 844 |
+| Paquetes | Windows amd64, Linux amd64 y arm64, macOS amd64 y arm64. Se verificaron los cinco ZIP, sus CRC, contenido, permisos y SHA-256 |
+| Ejecución | Windows amd64 probado desde el ZIP final. Linux y macOS solo compilados |
+| IA | API local simulada con respuesta JSON, RTK OSS Windows verificado y prueba de vista previa y confirmación |
+
+La cobertura de sentencias fue 90,9 % en firewall, 90,8 % en XLSX, 90,4 % en reglas, 81,0 % en casos, 79,1 % en IA, 48,8 % en el servidor principal y 28,9 % en el empaquetador. El recorrido del navegador y la creación real de paquetes se ejecutaron aparte. Estos porcentajes no certifican la cobertura de variantes comerciales.
+
+## Datos públicos
+
+### Internet Firewall Data
+
+[UCI Machine Learning Repository, 2019](https://archive.ics.uci.edu/dataset/542/internet+firewall+data), [DOI 10.24432/C5131M](https://doi.org/10.24432/C5131M), CC BY 4.0. El [ZIP original](https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip) contiene `log2.csv`. Su SHA-256 se valida en [la prueba opcional](../internal/cases/uci_test.go).
+
+Se contrastaron las 656 páginas HTTP con un recuento independiente mediante el lector CSV de Python. Coincidieron 65 532 filas, las doce columnas originales, cuatro alias y los registros raw. Se obtuvieron 37 640 eventos `allow`, 14 987 `deny`, 12 851 `drop` y 54 `reset-both`. Los contadores suman 6 364 726 697 bytes. Al cruzar puerto de destino 445 con acción `deny` aparecen 40 filas. El conjunto carece de fechas y direcciones IP.
+
+### Exportaciones de laboratorio
+
+Se descargaron 17 muestras de texto de [Elastic Integrations](https://github.com/elastic/integrations/tree/2719e5ef330bf608eab5e2aaac878b8448051a35) y se comprobó su SHA-256. La [matriz de muestras](../internal/firewall/README.md) enlaza cada original y describe las condiciones de uso y los resultados por familia.
+
+La prueba HTTP con el ejecutable empaquetado reunió las 17 fuentes en el mismo caso e identificó 922 columnas diferentes. Coincidieron las 1448 líneas raw y sus números de línea. El recuento por fabricante fue de 439 Palo Alto, 282 Cisco, 225 WatchGuard, 184 SonicWall, 141 Fortinet, 76 Check Point, 50 Sophos, 31 Juniper y 20 pfSense.
+
+La primera prueba del índice dejó 368 eventos fuera del histograma. Se corrigieron cuatro variantes de hora de Cisco, Sophos y SonicWall, y se añadió `TestLabClocks`. La repetición agrupó 1421 eventos por fecha y conservó 27 sin hora completa, 24 sin año y tres sin marca temporal. Tres entradas PAN THREAT con comillas no estándar se señalan para revisión. La coincidencia del texto y el fabricante no permite inferir que todos los campos sean semánticamente correctos.
+
+## Escala y persistencia
+
+La prueba `BenchmarkVolume` genera una misma línea de 2048 bytes hasta completar 20 GiB, guarda el original y construye el índice. La primera pasada tardó 353,03 segundos. La segunda tardó 326,22 segundos (65,83 MB/s). Se verificaron 10 485 760 eventos, un filtro de igualdad y agrupación por IP en 3,30 segundos y las diez últimas filas. El cronómetro de ingesta incluye la copia local y el hash. No mide subida HTTP. Las líneas repetidas favorecen la compresión y el rendimiento. No se midieron 20 GiB de tráfico heterogéneo, búsquedas de texto libre ni reglas sobre ese volumen.
+
+Las pruebas de integración cubren dos fuentes concurrentes, 4103 eventos en 42 páginas, filtros por hora, campos vacíos y ausentes, detecciones, invalidación tras añadir fuentes, fallos de lectura, restauración bajo un identificador nuevo y rechazo de originales alterados. No se ejecutó el detector de carreras de Go.
+
+## Interfaz e IA
+
+El recorrido de navegador crea el caso de demostración y comprueba paginación, vista raw, inspector, selección de columnas, búsqueda, paneles, Sigma, YARA, notas, descarga del ZIP y reimportación en otro caso. El proveedor de prueba no recibe peticiones al preparar la vista previa y recibe una al confirmar. Se aplica el panel propuesto y se contrasta el filtro.
+
+La prueba específica con RTK activo produjo un cuerpo de 2023 bytes, 83 menos que el mismo contexto en JSON. En una segunda prueba con tres eventos, la solicitud fue de 1156 bytes y la diferencia de 155 bytes. Son medidas de tamaño, sin inferir un ahorro de tokens o coste. No se hicieron llamadas a modelos comerciales ni se evaluó la calidad de respuestas de un modelo real.
+
+## Repetición
+
+Desde la raíz, descarga la muestra UCI fuera del proyecto y define `LOGANALYSIS_UCI` con su ruta absoluta. Si falta, solo se omite esa prueba.
+
+```sh
+go mod verify
+go vet ./...
+go test -count=1 -shuffle=on -cover ./...
+go test ./internal/cases -run '^$' -bench Volume -benchtime=1x -timeout=40m -v
+```
+
+El benchmark necesita al menos 20 GiB libres, más espacio para el índice, el diario y los temporales. Selecciona un volumen apropiado para los temporales antes de lanzarlo.
+
+Para el recorrido del navegador instala `playwright-core` en un directorio de pruebas, apunta `NODE_PATH` a su carpeta `node_modules` y `BROWSER_PATH` al ejecutable de Chromium o Edge. El script inicia una instancia local en un puerto libre y la cierra al terminar.
+
+```sh
+node tests/ui.cjs /ruta/al/ejecutable/LogAnalysis
+```
+
+Para exigir el binario real de RTK, usa la prueba descrita en la [guía del asistente](../internal/assistant/README.md).

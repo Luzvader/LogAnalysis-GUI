@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LogAnalysis · Laboratorio forense</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <img src="/mark.svg" alt="" width="34" /><b>Log<span>Analysis</span></b>
+      </div>
+      <button id="cases" class="case">
+        <i data-icon="folder"></i><span id="caseName">Seleccionar caso</span><i data-icon="down"></i>
+      </button>
+      <div class="eyebrow">INVESTIGACIÓN</div>
+      <nav id="nav"></nav>
+      <div class="eyebrow">CASO ACTUAL</div>
+      <nav id="tools"></nav>
+      <div class="spacer"></div>
+      <div id="storage"></div>
+      <div class="local"><i class="led"></i><span id="status">Servidor local</span><small>v0.1</small></div>
+    </aside>
+    <main>
+      <header>
+        <div class="crumb">
+          <button id="home">Casos</button><span>/</span><strong id="bread">Inicio</strong>
+        </div>
+        <div class="spacer"></div>
+        <span id="saved"></span
+        ><button id="export" title="Exportar caso"><i data-icon="share"></i>Exportar caso</button
+        ><button class="primary" id="upload"><i data-icon="plus"></i>Añadir logs</button>
+      </header>
+      <section id="workspace"></section>
+    </main>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <div id="busy" hidden>
+      <div class="processing">
+        <b id="process"></b><progress id="progress"></progress><button id="abort">Cancelar</button>
+      </div>
+    </div>
+    <input type="file" id="input" hidden multiple /><input type="file" id="restore" accept=".zip" hidden />
+  </body>
+</html>

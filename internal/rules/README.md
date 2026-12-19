@@ -1,0 +1,43 @@
+# Reglas locales por evento
+
+Se admite texto UTF-8 de hasta 64 KiB. La regla se compila una vez. Cada coincidencia indica que el evento cumple los criterios de búsqueda. Confirma los hallazgos con el original.
+
+## Sigma
+
+```yaml
+title: Tráfico denegado en la red de ejemplo
+logsource:
+  category: firewall
+detection:
+  seleccion:
+    action: [deny, drop, block, denied]
+    src_ip|cidr: 192.0.2.0/24
+  condition: seleccion
+```
+
+Usa un documento YAML con `detection` y `condition`. Los nombres de campo distinguen mayúsculas y coinciden con las columnas. `raw` representa el registro completo. `logsource` es un metadato. Para restringir la búsqueda a un fabricante incluye `vendor` en la selección. Los valores ausentes se distinguen de las cadenas vacías. Pon comillas en fechas y códigos con ceros iniciales.
+
+- Un mapa exige que se cumplan todos sus elementos. Las listas de mapas o valores admiten cualquiera. Las listas de palabras buscan en el texto completo.
+- Se admiten comparaciones de texto sin distinguir mayúsculas, `*`, `?`, `contains`, `startswith`, `endswith`, `all` al final, `exists`, `cidr`, `gt`, `gte`, `lt`, `lte` con enteros de 64 bits y `re` con sintaxis Go y opción `i`, `m` o `s`.
+- Cada condición admite hasta 2048 bytes. Se admiten paréntesis, `and`, `or`, `not`, `1 of them`, `all of them`, patrones como `1 of seleccion*` y listas de condiciones. Los cuantificadores omiten las selecciones que empiezan por `_`.
+- Sin correlaciones, agregaciones, tablas de equivalencias ni expansión de marcadores. Las claves superiores descriptivas se ignoran.
+
+Consulta la [especificación de Sigma](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html) y la [gramática de condiciones de sigma-go](https://github.com/bradleyjkemp/sigma-go).
+
+## YARA
+
+```yara
+rule Bloqueo {
+    strings:
+        $d = "deny" nocase
+        $b = "block" nocase
+    condition:
+        any of them
+}
+```
+
+El motor [Yargo](https://github.com/sansecio/yargo) compara en memoria los bytes del registro `raw`. Una coincidencia de cualquier regla selecciona el evento. `filesize` y las posiciones se refieren al registro. Admite cadenas, `nocase`, `fullword`, literales hexadecimales, algunas expresiones regulares RE2, `at` con posición literal, operadores booleanos, `any of` y `all of`.
+
+Las reglas con expresiones regulares o hexadecimal complejo requieren registros de hasta 512 bytes por la ventana de comprobación de Yargo. El análisis devuelve un error al superar ese límite. Para mensajes largos usa literales o `raw|re` en Sigma. Yargo requiere fragmentos literales para las expresiones regulares y rechaza las que necesitan un barrido completo. Las búsquedas de texto están limitadas a un segundo por evento en el motor y a 2 097 152 bytes divididos entre el número de patrones compilados.
+
+Se excluyen `include`, `import`, llamadas a funciones, bucles, `wide`, `xor`, `base64` y otros elementos del [lenguaje YARA](https://yara.readthedocs.io/en/stable/writingrules.html) ajenos a este subconjunto.
