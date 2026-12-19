@@ -79,12 +79,13 @@ func (a app) handler() http.Handler {
 func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error) {
 	ctx := r.Context()
 	var in struct {
-		Name  string
-		View  cases.View
-		Rule  cases.Rule
-		Mark  cases.Mark
-		Query cases.Query
-		AI    assistant.Request
+		Name       string
+		View       cases.View
+		Rule       cases.Rule
+		WithAuthor bool
+		Mark       cases.Mark
+		Query      cases.Query
+		AI         assistant.Request
 	}
 	if op != "add" && op != "import" && op != "export" {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 3<<20))
@@ -127,7 +128,11 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		if err != nil {
 			return nil, err
 		}
-		return cases.Run(ctx, db, in.Rule, match)
+		n, err := cases.Run(ctx, db, in.Rule, match)
+		if err != nil || !in.WithAuthor {
+			return n, err
+		}
+		return map[string]any{"Count": n, "Author": rules.Authors(in.Rule.Kind, in.Rule.Source)}, nil
 	case "ai":
 		if a.remote && os.Getenv("LOGANALYSIS_AI_ENDPOINT") == "" {
 			return nil, errors.New("configura LOGANALYSIS_AI_ENDPOINT en el servidor")

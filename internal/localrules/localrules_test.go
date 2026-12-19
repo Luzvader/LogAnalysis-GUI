@@ -28,16 +28,24 @@ action=allow proto=17 srcip=fd00::7 dstip=fe80::1 dstport=53
 action=permit proto=6 srcip=192.168.1.40 dstip=198.51.100.4 dstport=853
 msg="Administrator LOGIN FAILED"
 msg="Successful login"
-action=drop proto=17 srcip=fd00::7 dstip=2001:db8::53 dstport=53`
+action=drop proto=17 srcip=fd00::7 dstip=2001:db8::53 dstport=53
+action=allow protocol=17 srcip=10.4.0.8 dstip=192.0.2.7 dstport=53
+action=allow protocol=6 srcip=10.4.0.8 dstip=192.0.2.7 dstport=445
+action=allow protocol=6 dstport=22
+action=allow protocol=17 dstport=3389
+action=allow protocol=17 dstport=22`
 	expected := map[string][]int64{
 		"Denegaciones de red":         {1, 15},
-		"Acceso remoto permitido":     {2, 3},
+		"Acceso remoto permitido":     {2, 3, 18, 19},
 		"Sesión de gran volumen":      {5},
-		"SMB fuera de redes privadas": {7},
-		"DNS fuera de redes privadas": {10, 12},
+		"SMB fuera de redes privadas": {7, 17},
+		"DNS fuera de redes privadas": {10, 12, 16},
 		"Fallos de autenticación":     {13},
 	}
 	for _, r := range localrules.List() {
+		if r.Origin != "LogAnalysis" {
+			continue // The public corpora have dedicated event-level tests in internal/rules.
+		}
 		if r.Description == "" || len(expected[r.Name]) == 0 {
 			t.Fatal("missing or duplicate template", r.Name)
 		}
@@ -60,6 +68,32 @@ action=drop proto=17 srcip=fd00::7 dstip=2001:db8::53 dstport=53`
 	}
 	if len(expected) != 0 {
 		t.Fatal("missing templates", expected)
+	}
+}
+
+func TestInstalledLibrary(t *testing.T) {
+	names := map[string]bool{}
+	counts := map[string]int{}
+	for _, r := range localrules.List() {
+		if r.Name == "" || len(r.Name) > 160 || r.Description == "" || names[r.Name] {
+			t.Fatalf("invalid or duplicate template %q", r.Name)
+		}
+		names[r.Name] = true
+		counts[r.Origin]++
+		if _, err := rules.Compile(r.Kind, r.Source); err != nil {
+			t.Errorf("%s: %v", r.Name, err)
+		}
+		if r.Origin != "LogAnalysis" {
+			if r.Author == "" || !strings.Contains(r.Source, "https://github.com/") || !strings.Contains(r.Source, "DRL") {
+				t.Errorf("missing credit or provenance for %q", r.Name)
+			}
+			if r.Kind == "sigma" && len(r.Fields) == 0 {
+				t.Errorf("no field hints for %q", r.Name)
+			}
+		}
+	}
+	if counts["LogAnalysis"] != 6 || counts["SigmaHQ"] != 9 || counts["signature-base"] != 5 || len(names) != 20 {
+		t.Fatal(counts)
 	}
 }
 
@@ -89,7 +123,7 @@ func TestUCIRules(t *testing.T) {
 	if err != nil || src.Count != 65532 {
 		t.Fatal(src, err)
 	}
-	expected := map[string]int64{"Denegaciones de red": 14987 + 12851, "Sesión de gran volumen": 8}
+	expected := map[string]int64{"Denegaciones de red": 14987 + 12851, "Sesión de gran volumen": 8, "Puertos de protocolos en texto claro": 4306}
 	for _, r := range localrules.List() {
 		run, err := rules.Compile(r.Kind, r.Source)
 		if err != nil {

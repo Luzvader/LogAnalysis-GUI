@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -11,8 +12,27 @@ import (
 	"github.com/sansecio/yargo/scanner"
 )
 
+// Yargo accepts "any of" but not the equivalent "1 of". Consume comments,
+// quoted strings and regexes (including their classes) as indivisible tokens.
+var yaraOneOf = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/` +
+	`|"(?:\\.|[^"\\])*"` +
+	`|/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\[])*/` +
+	`|\b1\s+of\s+(?:them\b|\()`)
+
+func parseYARA(source string) (*ast.RuleSet, error) {
+	if strings.Contains(source, "1") {
+		source = yaraOneOf.ReplaceAllStringFunc(source, func(token string) string {
+			if token[0] == '1' {
+				return "any" + token[1:]
+			}
+			return token
+		})
+	}
+	return parser.New().Parse(source)
+}
+
 func compileYARA(source string) (matcher, error) {
-	set, err := parser.New().Parse(source)
+	set, err := parseYARA(source)
 	if err != nil {
 		return nil, err
 	}

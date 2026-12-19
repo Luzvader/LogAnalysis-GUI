@@ -39,7 +39,10 @@ type View struct {
 	Rules           []Rule
 	Raw             bool
 }
-type Rule struct{ Name, Kind, Source string }
+type Rule struct {
+	Name, Kind, Source string
+	Author             string `json:",omitempty"`
+}
 
 var validID = regexp.MustCompile("^[a-z2-7]{26}$")
 

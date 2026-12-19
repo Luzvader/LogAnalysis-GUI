@@ -944,7 +944,22 @@ body:not(.menu-open) #rail details + details {
 #library {
   gap: 7px;
 }
+#library {
+  max-height: max(360px, 60vh);
+  overflow: auto;
+  padding: 3px 6px 3px 3px;
+  gap: 9px;
+}
+.available {
+  flex-direction: row;
+  align-items: center;
+}
+#credit:empty {
+  display: none;
+}
 .template {
+  flex: none;
+  overflow-wrap: anywhere;
   white-space: normal;
   text-align: left;
   display: grid;
@@ -960,6 +975,9 @@ body:not(.menu-open) #rail details + details {
 }
 .template .tag {
   font-family: var(--mono);
+}
+.template .missing {
+  color: #f2bf88;
 }
 body.compact td:not(.flagcell) {
   padding: 4px 10px;

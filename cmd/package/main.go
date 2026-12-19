@@ -85,6 +85,10 @@ func build(goos, arch string) error {
 	if err != nil {
 		return err
 	}
+	files["LICENSE-RULES.txt"], err = os.ReadFile("internal/localrules/public/yara/LICENSE")
+	if err != nil {
+		return err
+	}
 	files["LICENSE-DEPENDENCIES.txt"], err = licenses(cmd.Env)
 	if err != nil {
 		return err

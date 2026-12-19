@@ -1,0 +1,45 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/dns/net_dns_pua_cryptocoin_mining_xmr.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Conserva la comparación por subcadena de query del original.
+title: DNS de grupos de minería de Monero
+id: bf1d39be-a226-410f-8cb3-6e68f0f24c58
+related:
+    - id: b593fd50-7335-4682-a36c-4edcb68e4641
+      type: derived
+status: test
+description: Busca nombres asociados a grupos de minería de Monero en el campo de consulta DNS.
+author: Florian Roth (Nextron Systems)
+tags:
+    - attack.impact
+    - attack.t1496
+    - attack.exfiltration
+    - attack.t1567
+logsource:
+    category: dns
+detection:
+    selection:
+        query|contains:
+            - 'pool.minexmr.com'
+            - 'fr.minexmr.com'
+            - 'de.minexmr.com'
+            - 'sg.minexmr.com'
+            - 'ca.minexmr.com'
+            - 'us-west.minexmr.com'
+            - 'pool.supportxmr.com'
+            - 'mine.c3pool.com'
+            - 'xmr-eu1.nanopool.org'
+            - 'xmr-eu2.nanopool.org'
+            - 'xmr-us-east1.nanopool.org'
+            - 'xmr-us-west1.nanopool.org'
+            - 'xmr-asia1.nanopool.org'
+            - 'xmr-jp1.nanopool.org'
+            - 'xmr-au1.nanopool.org'
+            - 'xmr.2miners.com'
+            - 'xmr.hashcity.org'
+            - 'xmr.f2pool.com'
+            - 'xmrpool.eu'
+            - 'pool.hashvault.pro'
+    condition: selection
+falsepositives:
+    - Dominios similares, investigación autorizada y consultas de inteligencia de amenazas.
+level: high

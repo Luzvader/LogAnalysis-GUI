@@ -1,0 +1,41 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/zeek/zeek_rdp_public_listener.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Sustituye el servicio RDP de Zeek por TCP o UDP a 3389 y acción permitida. Exige una IP válida y usa exclusiones locales genéricas.
+title: RDP permitido desde redes no privadas
+id: a24f89f9-3d01-489d-9e61-3eef37fd811c
+related:
+    - id: 1fc0809e-06bf-4de3-ad52-25e5263b7623
+      type: derived
+status: test
+description: Busca tráfico aceptado hacia el puerto 3389 desde una IP fuera de los rangos locales excluidos.
+author: Josh Brower @DefensiveDepth
+tags:
+    - attack.lateral-movement
+    - attack.t1021.001
+logsource:
+    category: firewall
+detection:
+    selection:
+        src_ip|cidr: ['0.0.0.0/0', '::/0']
+        action: [accept, accepted, allow, allowed, permit, permitted, pass]
+        protocol: [tcp, udp, '6', '17']
+        dst_port: 3389
+    filter_local:
+        src_ip|cidr:
+            - '0.0.0.0/8'
+            - '10.0.0.0/8'
+            - '100.64.0.0/10'
+            - '127.0.0.0/8'
+            - '169.254.0.0/16'
+            - '172.16.0.0/12'
+            - '192.168.0.0/16'
+            - '224.0.0.0/3'
+            - '::/128'
+            - '::1/128'
+            - 'fc00::/7'
+            - 'fe80::/10'
+            - 'ff00::/8'
+    condition: selection and not filter_local
+falsepositives:
+    - Acceso remoto autorizado u otro servicio en 3389. La acción del firewall no confirma una sesión RDP.
+level: high

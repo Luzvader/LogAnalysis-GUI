@@ -1,0 +1,37 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/web/proxy_generic/proxy_raw_paste_service_access.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Usa url en lugar de c-uri e incluye pastebin.com sin subdominio.
+title: Acceso directo a texto compartido
+id: 4fb6c2b7-1823-4497-8820-6ecbba9c2000
+related:
+    - id: 5468045b-4fcc-4d1a-973c-c9c9578edacb
+      type: derived
+status: test
+description: Localiza en la URL rutas de acceso directo a servicios de intercambio de texto.
+author: Florian Roth (Nextron Systems)
+tags:
+    - attack.command-and-control
+    - attack.t1071.001
+    - attack.t1102.001
+    - attack.t1102.003
+logsource:
+    category: proxy
+detection:
+    selection:
+        url|contains:
+            - '.paste.ee/r/'
+            - '.pastebin.com/raw/'
+            - '.hastebin.com/raw/'
+            - '.ghostbin.co/paste/*/raw/'
+            - 'pastetext.net/'
+            - 'pastebin.pl/'
+            - 'paste.ee/'
+    selection_root:
+        url|startswith:
+            - 'https://pastebin.com/raw/'
+            - 'http://pastebin.com/raw/'
+            - 'pastebin.com/raw/'
+    condition: selection or selection_root
+falsepositives:
+    - Consultas legítimas de desarrolladores o enlaces citados dentro de otra URL.
+level: high

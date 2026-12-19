@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestAuthors(t *testing.T) {
+	if got := Authors("sigma", "\ufeffauthor: 'Team A, Team B'\n"); got != "Team A, Team B" {
+		t.Fatal(got)
+	}
+	const source = `rule A { meta: author = "Original" condition: 1 }
+rule B { meta: author = "Original" condition: 1 }
+rule C { meta: author = "Another" condition: 1 }`
+	if got := Authors("yara", source); got != "Original, Another" {
+		t.Fatal(got)
+	}
+}
+
 func TestRules(t *testing.T) {
 	record := "src=192.0.2.7 dstport=443 action=DENY"
 	fields := map[string]string{

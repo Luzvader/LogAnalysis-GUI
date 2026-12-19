@@ -146,10 +146,19 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 			t.Fatalf("summary %+v: %+v, %v", tc.f, s, err)
 		}
 	}
-	sigma := Rule{"forti", "sigma", `detection: {a: {vendor: Fortinet, action: deny}, condition: a}`}
-	yara := Rule{"bloqueos", "yara", `rule Ejemplo { strings: $d = "DENY" nocase condition: $d }`}
+	sigma := Rule{Name: "forti", Kind: "sigma", Source: `detection: {a: {vendor: Fortinet, action: deny}, condition: a}`, Author: "Lab"}
+	yara := Rule{Name: "bloqueos", Kind: "yara", Source: `rule Ejemplo { strings: $d = "DENY" nocase condition: $d }`}
 	matchCount(t, db, sigma, 1)
 	matchCount(t, db, yara, 3)
+	n, err := Run(ctx, db, Rule{Name: "raw", Kind: "YARA"}, func(raw string, fields map[string]string) (bool, error) {
+		if raw == "" || fields != nil {
+			t.Error("YARA requires only the raw event")
+		}
+		return true, nil
+	})
+	if err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
 	stop := errors.New("stop")
 	if _, err := Run(ctx, db, yara, func(string, map[string]string) (bool, error) { return false, stop }); !errors.Is(err, stop) {
 		t.Fatalf("run failure = %v", err)
@@ -209,8 +218,8 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 func TestRuleFieldPresence(t *testing.T) {
 	store, id, db := testCase(t)
 	addFile(t, filepath.Join(store.Root, id), db, "fields.csv", "src,dst,action,comment\n192.0.2.1,192.0.2.2,deny,\n192.0.2.3,192.0.2.4,allow\n", 2)
-	matchCount(t, db, Rule{"vacío", "sigma", `detection: {a: {comment: ''}, condition: a}`}, 1)
-	matchCount(t, db, Rule{"ausente", "sigma", `detection: {a: {comment|exists: false}, condition: a}`}, 1)
+	matchCount(t, db, Rule{Name: "vacío", Kind: "sigma", Source: `detection: {a: {comment: ''}, condition: a}`}, 1)
+	matchCount(t, db, Rule{Name: "ausente", Kind: "sigma", Source: `detection: {a: {comment|exists: false}, condition: a}`}, 1)
 }
 
 func TestWorkbookSource(t *testing.T) {
@@ -335,7 +344,7 @@ func TestStaleRules(t *testing.T) {
 	dir := filepath.Join(store.Root, id)
 	ctx := t.Context()
 	addFile(t, dir, db, "first", "action=deny", 1)
-	rule := Rule{"bloqueo", "sigma", "detection: {a: {action: deny}, condition: a}"}
+	rule := Rule{Name: "bloqueo", Kind: "sigma", Source: "detection: {a: {action: deny}, condition: a}"}
 	matchCount(t, db, rule, 1)
 	f := Filter{Rule: rule.Name}
 	if err := Save(ctx, db, View{Filter: f}); err != nil {

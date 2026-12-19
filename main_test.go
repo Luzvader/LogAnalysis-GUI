@@ -52,6 +52,9 @@ func TestWebCase(t *testing.T) {
 	if got := call("run"+sid, `{"Rule":{"name":"denied","kind":"sigma","source":"detection: {a: {action: deny}, condition: a}"}}`, srv.secret, 200); strings.TrimSpace(got) != "1" {
 		t.Fatal(got)
 	}
+	if got := call("run"+sid, `{"WithAuthor":true,"Rule":{"name":"renamed","author":"other","kind":"sigma","source":"author: Original\ndetection: {a: {action: deny}, condition: a}"}}`, srv.secret, 200); strings.TrimSpace(got) != `{"Author":"Original","Count":1}` {
+		t.Fatal(got)
+	}
 	f := `{"Query":{"filter":{"Rule":"denied"}}}`
 	if !strings.Contains(call("summary"+sid, f, srv.secret, 200), `"Total":1`) {
 		t.Fatal("summary")

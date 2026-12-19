@@ -253,7 +253,9 @@ func sigmaValue(mod string, value any) (func(string, bool) bool, error) {
 		}
 		return func(s string, _ bool) bool {
 			addr, err := netip.ParseAddr(s)
-			return err == nil && prefix.Contains(addr)
+			// A mapped IPv4 address can match both an explicit IPv6 prefix
+			// and its native IPv4 network, including private exclusions.
+			return err == nil && (prefix.Contains(addr) || addr.Is4In6() && prefix.Contains(addr.Unmap()))
 		}, nil
 	case "gt", "gte", "lt", "lte":
 		n, err := strconv.ParseInt(wanted, 10, 64)

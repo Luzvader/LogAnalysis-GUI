@@ -351,14 +351,24 @@ func Run(ctx context.Context, db *sql.DB, r Rule, match func(string, map[string]
 		return 0, err
 	}
 	var count, upto int64
-	err = walk(ctx, tx, Query{}, nil, func(b block, d batch, sel []int) error {
+	// YARA scans only the original bytes. Skip decompression of field columns
+	// and construction of the per-event map on large cases.
+	var keys []string
+	if strings.EqualFold(r.Kind, "yara") {
+		keys = []string{"raw"}
+	}
+	err = walk(ctx, tx, Query{}, keys, func(b block, d batch, sel []int) error {
 		mask := make([]byte, b.n)
 		found := false
 		for _, i := range sel {
 			if e := ctx.Err(); e != nil {
 				return e
 			}
-			ok, e := match(d.get("raw", i), d.event(i))
+			var fields map[string]string
+			if keys == nil {
+				fields = d.event(i)
+			}
+			ok, e := match(d.get("raw", i), fields)
 			if e != nil {
 				return e
 			}

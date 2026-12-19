@@ -6,9 +6,43 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 type matcher = func(raw string, fields map[string]string) (bool, error)
+
+// Authors reads credits from the rule itself, independently of its editable case name.
+// For a multi-rule YARA file, Run reports the union so we credit all authors.
+func Authors(kind, source string) string {
+	source = strings.TrimPrefix(source, "\ufeff")
+	switch strings.ToLower(kind) {
+	case "sigma":
+		var meta struct{ Author string }
+		if yaml.Unmarshal([]byte(source), &meta) == nil {
+			return strings.TrimSpace(meta.Author)
+		}
+	case "yara":
+		set, err := parseYARA(source)
+		if err != nil {
+			return ""
+		}
+		var authors []string
+		seen := map[string]bool{}
+		for _, rule := range set.Rules {
+			for _, m := range rule.Meta {
+				author, _ := m.Value.(string)
+				author = strings.TrimSpace(author)
+				if strings.EqualFold(m.Key, "author") && author != "" && !seen[author] {
+					authors = append(authors, author)
+					seen[author] = true
+				}
+			}
+		}
+		return strings.Join(authors, ", ")
+	}
+	return ""
+}
 
 // Compile validates the rule before the caller starts reading the case.
 func Compile(kind, source string) (matcher, error) {

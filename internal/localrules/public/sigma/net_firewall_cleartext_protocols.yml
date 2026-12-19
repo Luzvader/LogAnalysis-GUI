@@ -1,0 +1,52 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/firewall/net_firewall_cleartext_protocols.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Amplía las acciones de permiso textuales y omite el valor 2, que depende del fabricante.
+# Solo usa blocked si falta action.
+title: Puertos de protocolos en texto claro
+id: 4c0b69d1-13b7-408b-bde0-22ce4ef039e4
+related:
+    - id: d7fb8f0e-bd5f-45c2-b467-19571c490d7e
+      type: derived
+status: test
+description: Identifica tráfico permitido hacia puertos asociados a protocolos que pueden circular sin cifrar.
+author: Alexandr Yampolskyi, SOC Prime, Tim Shelton
+tags:
+    - attack.credential-access
+logsource:
+    category: firewall
+detection:
+    selection:
+        dst_port:
+            - 8080
+            - 21
+            - 80
+            - 23
+            - 50000
+            - 1521
+            - 27017
+            - 3306
+            - 1433
+            - 11211
+            - 15672
+            - 5900
+            - 5901
+            - 5902
+            - 5903
+            - 5904
+    selection_allow1:
+        action:
+            - forward
+            - accept
+            - accepted
+            - allow
+            - allowed
+            - permit
+            - permitted
+            - pass
+    selection_allow2:
+        action|exists: false
+        blocked: 'false'
+    condition: selection and 1 of selection_allow*
+falsepositives:
+    - Un puerto convencional puede transportar tráfico cifrado u otro servicio.
+level: low

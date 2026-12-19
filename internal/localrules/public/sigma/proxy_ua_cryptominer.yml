@@ -1,0 +1,27 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/web/proxy_generic/proxy_ua_cryptominer.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Usa user_agent en lugar de c-useragent.
+title: Agente HTTP de minería
+id: 70beac09-bb37-4e5a-93df-461dd26f0619
+related:
+    - id: fa935401-513b-467b-81f4-f9e77aa0dd78
+      type: derived
+status: test
+description: Busca agentes HTTP con los prefijos de XMRig o ccminer.
+author: Florian Roth (Nextron Systems)
+tags:
+    - attack.command-and-control
+    - attack.t1071.001
+logsource:
+    category: proxy
+detection:
+    selection:
+        user_agent|startswith:
+        # XMRig
+            - 'XMRig '
+        # CCMiner
+            - 'ccminer'
+    condition: selection
+falsepositives:
+    - Minería autorizada o agentes HTTP personalizables.
+level: high

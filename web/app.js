@@ -341,6 +341,7 @@ async function demo() {
       )
     }
   }
+  lines[4] += ' url="stratum+tcp://pool.example.invalid:443"'
   await upload([new File([lines.join('\n')], 'firewall-demo.log')], false)
 }
 function sendFile(file, restore, signal) {
@@ -431,7 +432,7 @@ function chips() {
     ])
   if (f.Text) items.push(['Texto · ' + f.Text, () => (f.Text = '')])
   if (f.Source) items.push(['Fuente · ' + src(f.Source), () => (f.Source = '')])
-  if (f.Rule) items.push(['Regla · ' + f.Rule, () => (f.Rule = '')])
+  if (f.Rule) items.push(['Regla · ' + f.Rule + ruleCredit(), () => (f.Rule = '')])
   if (f.From || f.To)
     items.push([
       (f.From ? utc(f.From) : '…') + ' – ' + (f.To ? utc(f.To) : '…') + ' UTC',
@@ -767,46 +768,69 @@ detection:
     any of them
 }`,
 }
+function ruleCredit() {
+  const author = v.Rules.find((r) => r.Name === v.Filter.Rule)?.Author
+  return author ? ' · ' + author : ''
+}
+function missingFields(r) {
+  return (r.Fields || []).filter((group) => !group.split('|').some((key) => c.Fields.includes(key)))
+}
 async function rules() {
   work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
  <div class="grid"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
  <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
  <p>Se examinan todos los eventos del caso. Sigma usa los campos extraídos y YARA el texto raw. Se admite un subconjunto de cada lenguaje.</p>
- <div class="actions"><button id="readRule">Cargar archivo</button><input id="ruleFile" type="file" hidden accept=".yml,.yaml,.yar,.yara,.txt"><button id="scan" class="primary">${icon('shield')}Ejecutar y guardar</button></div></article>
- <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount"></small></div><p>Elige una plantilla para revisarla y adaptarla antes de ejecutarla.</p><div id="library" class="stack"></div><h2>Reglas del caso</h2><p>Selecciona una regla para revisarla o volver a ejecutarla. Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="left" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span>${esc(r.Name)}</button>`).join('')}</article></div>`
+ <div class="actions"><button id="readRule">Cargar archivo</button><input id="ruleFile" type="file" hidden accept=".yml,.yaml,.yar,.yara,.txt"><button id="scan" class="primary">${icon('shield')}Ejecutar y guardar</button></div>
+ <small id="credit" class="break" aria-live="polite"></small>
+ <h2>Reglas del caso</h2><p>Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="template" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong>${r.Author ? `<small>${esc(r.Author)}</small>` : ''}</button>`).join('')}</article>
+ <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount" aria-live="polite"></small></div>
+ <div class="row"><input type="search" class="spacer" id="ruleSearch" aria-label="Buscar regla" placeholder="Regla, campo o autor"><select id="ruleOrigin" aria-label="Origen de reglas"><option value="">Todo origen</option></select></div>
+ <label class="available"><input type="checkbox" id="onlyAvailable"> Solo con campos presentes en el caso</label>
+ <div id="library" class="stack" aria-label="Plantillas instaladas"></div></article></div>`
   const code = $('#code'),
     name = $('#ruleName'),
     kind = $('#kind')
-  kind.onchange = () => (code.value = sampleRules[kind.value])
+  let originalAuthor = ''
+  function edit(r) {
+    name.value = r.Name
+    kind.value = r.Kind
+    code.value = r.Source
+    originalAuthor = r.Author || ''
+    const origin = r.Origin && r.Origin !== 'LogAnalysis' ? r.Origin + ' · DRL 1.1' : ''
+    const hint = missingFields(r).length
+      ? 'Si faltan columnas, adapta los campos al caso o reimporta su ZIP para reconstruir el índice.'
+      : ''
+    $('#credit').textContent = [origin, originalAuthor, hint].filter(Boolean).join(' · ')
+    code.focus()
+    code.setSelectionRange(0, 0)
+    code.scrollTop = 0
+  }
+  kind.onchange = () => {
+    originalAuthor = $('#credit').textContent = ''
+    code.value = sampleRules[kind.value]
+  }
   kind.onchange()
   $$('[data-rule]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        const r = v.Rules[b.dataset.rule]
-        name.value = r.Name
-        kind.value = r.Kind
-        code.value = r.Source
-      }),
+    (b) => (b.onclick = () => edit(v.Rules[b.dataset.rule])),
   )
   $('#readRule').onclick = () => $('#ruleFile').click()
   $('#ruleFile').onchange = async (e) => {
     const file = e.target.files[0]
     if (!file) return
     if (file.size > 65536) throw Error('Máximo 64 KiB por regla')
-    name.value = file.name
-    kind.value = /\.yar(a)?$/i.test(file.name) ? 'yara' : 'sigma'
-    code.value = await file.text()
+    edit({ Name: file.name, Kind: /\.yar(a)?$/i.test(file.name) ? 'yara' : 'sigma', Source: await file.text() })
   }
   $('#scan').onclick = async () => {
     const rule = { Name: name.value.trim(), Source: code.value, Kind: kind.value }
     const signal = loading('Evaluando ' + num(c.Total) + ' eventos…')
     try {
-      const n = await api('run', { Rule: rule }, signal)
+      const { Count, Author } = await api('run', { Rule: rule, WithAuthor: true }, signal)
+      rule.Author = Author || originalAuthor
       v.Rules = [rule, ...v.Rules.filter((r) => r.Name !== rule.Name)]
       v.Filter = { Equals: {}, Rule: rule.Name }
       refresh('search')
-      toast(num(n) + ' coincidencias')
+      toast(num(Count) + (Count === 1 ? ' coincidencia' : ' coincidencias') + ruleCredit())
     } finally {
       $('#busy').hidden = true
     }
@@ -814,21 +838,30 @@ async function rules() {
   const turn = serial
   library ??= await api('library')
   if (serial !== turn) return
-  $('#localCount').textContent = library.length + ' plantillas'
-  for (const r of library) {
-    const button = document.createElement('button')
-    button.className = 'template'
-    button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small>`
-    button.onclick = () => {
-      name.value = r.Name
-      kind.value = r.Kind
-      code.value = r.Source
-      code.focus()
-      code.setSelectionRange(0, 0)
-      code.scrollTop = 0
+  const origin = $('#ruleOrigin'), search = $('#ruleSearch'), available = $('#onlyAvailable'), list = $('#library')
+  for (const label of new Set(library.map((r) => r.Origin))) origin.add(new Option(label))
+  function renderLibrary() {
+    const term = search.value.toLowerCase().trim()
+    list.replaceChildren()
+    for (const r of library) {
+      if (origin.value && r.Origin !== origin.value) continue
+      if (![r.Name, r.Kind, r.Description, r.Author, r.Fields, r.Origin].join(' ').toLowerCase().includes(term)) continue
+      const missing = missingFields(r)
+      if (available.checked && missing.length) continue
+      const button = document.createElement('button')
+      button.className = 'template'
+      const hint = missing.length ? 'Faltan campos · ' + missing.join(', ') : r.Fields?.join('  ·  ') || 'raw'
+      button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small><small class="${missing.length ? 'missing' : 'mono'}">${esc(hint)}</small><small>${esc(r.Origin)}${r.Author && r.Author !== r.Origin ? ' · ' + esc(r.Author) : ''}</small>`
+      button.onclick = () => edit(r)
+      list.append(button)
     }
-    $('#library').append(button)
+    const count = list.childElementCount
+    $('#localCount').textContent = count + ' de ' + library.length
+    if (!count) list.textContent = 'Sin plantillas para estos filtros.'
+    list.scrollTop = 0
   }
+  search.oninput = origin.onchange = available.onchange = renderLibrary
+  renderLibrary()
 }
 function ai() {
   const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
@@ -866,7 +899,7 @@ function ai() {
     if ($('#example'))
       $('#example').onclick = () => {
         $('#question').value =
-          'Crea un panel por IP de destino y acción. Resume qué observas y qué información falta.'
+          'Crea un panel con un gráfico por acción y otro por IP de destino sin filtros.'
         $('#question').focus()
       }
     for (const turn of historyAI.slice().reverse()) {
@@ -954,7 +987,8 @@ function chatContext() {
     Boolean,
   ).length
   $('#scope').textContent =
-    c.Name + ' · ' + (n ? n + ' filtro' + (n === 1 ? '' : 's') + ' en uso' : num(c.Total) + ' eventos')
+    c.Name + ' · ' + (n ? n + ' filtro' + (n === 1 ? '' : 's') + ' en uso' : num(c.Total) + ' eventos') +
+    (f.Rule ? ' · ' + f.Rule + ruleCredit() : '')
 }
 function syncPanels() {
   const menu = document.body.classList.contains('menu-open')

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Luzvader/LogAnalysis-GUI/internal/rules"
 )
 
 // Runs only via go test -bench=Volume -benchtime=1x. Requires 20+ GiB free.
@@ -54,6 +56,25 @@ func BenchmarkVolume(b *testing.B) {
 	p, err := Search(ctx, db, q)
 	if err != nil || p.More || len(p.Rows) != 10 || p.Rows[9].ID != count || p.Rows[9].Raw != strings.TrimSuffix(line, "\n") {
 		b.Fatal("last page", len(p.Rows), err)
+	}
+	for _, rule := range []Rule{
+		{Name: "Blocked HTTPS", Kind: "sigma", Source: "detection:\n  selection:\n    action: deny\n    dst_port: 443\n  condition: selection"},
+		{Name: "Denied raw", Kind: "yara", Source: `rule Denied { strings: $d = "action=deny" nocase condition: $d }`},
+	} {
+		match, err := rules.Compile(rule.Kind, rule.Source)
+		if err != nil {
+			b.Fatal(err)
+		}
+		start = time.Now()
+		n, err := Run(ctx, db, rule, match)
+		if err != nil || n != count {
+			b.Fatal(rule.Kind, n, err)
+		}
+		b.Logf("%s: %d matches in %s", rule.Kind, n, time.Since(start))
+		result, err := Summarize(ctx, db, Query{Filter: Filter{Rule: rule.Name}})
+		if err != nil || result.Total != count {
+			b.Fatal(rule.Kind, result, err)
+		}
 	}
 }
 

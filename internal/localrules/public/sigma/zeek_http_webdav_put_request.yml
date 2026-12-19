@@ -1,0 +1,40 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/zeek/zeek_http_webdav_put_request.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Usa dst_ip en lugar de id.resp_h. Exige un destino válido y amplía las exclusiones a IPv6.
+title: Envío WebDAV fuera de redes privadas
+id: 4443b704-2441-4b9f-aa83-f7a8c63ccd08
+related:
+    - id: 705072a5-bb6f-4ced-95b6-ecfa6602090b
+      type: derived
+status: test
+description: Detecta solicitudes PUT de un agente WebDAV a una IP ajena a los rangos locales excluidos.
+author: Roberto Rodriguez (Cyb3rWard0g), OTR (Open Threat Research)
+tags:
+    - attack.exfiltration
+    - attack.t1048.003
+logsource:
+    category: proxy
+detection:
+    selection:
+        user_agent|contains: 'WebDAV'
+        method: 'PUT'
+        dst_ip|cidr: ['0.0.0.0/0', '::/0']
+    filter_local:
+        dst_ip|cidr:
+            - '0.0.0.0/8'
+            - '10.0.0.0/8'
+            - '100.64.0.0/10'
+            - '127.0.0.0/8'
+            - '169.254.0.0/16'
+            - '172.16.0.0/12'
+            - '192.168.0.0/16'
+            - '224.0.0.0/3'
+            - '::/128'
+            - '::1/128'
+            - 'fc00::/7'
+            - 'fe80::/10'
+            - 'ff00::/8'
+    condition: selection and not filter_local
+falsepositives:
+    - Sincronización autorizada de documentos o copias en servidores externos.
+level: low

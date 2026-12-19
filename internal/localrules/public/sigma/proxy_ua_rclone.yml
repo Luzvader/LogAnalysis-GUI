@@ -1,0 +1,23 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/web/proxy_generic/proxy_ua_rclone.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Usa user_agent en lugar de c-useragent.
+title: Agente HTTP de rclone
+id: f5c7ce1a-f480-4eac-8ced-24f4eca433bf
+related:
+    - id: 2c03648b-e081-41a5-b9fb-7d854a915091
+      type: derived
+status: test
+description: Busca el prefijo del agente HTTP predeterminado de rclone.
+author: Janantha Marasinghe
+tags:
+    - attack.exfiltration
+    - attack.t1567.002
+logsource:
+    category: proxy
+detection:
+    selection:
+        user_agent|startswith: 'rclone/v'
+    condition: selection
+falsepositives:
+    - Sincronización autorizada de archivos y copias de seguridad.
+level: medium

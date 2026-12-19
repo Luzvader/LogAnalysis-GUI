@@ -185,6 +185,15 @@ func normalize(e *Event) {
 		proto = "icmpv6"
 	}
 	set(f, "protocol", proto)
+	// Preserve the native columns. A hostname or destination IP is not a DNS query.
+	set(f, "query", first(idx, "query", "qname", "dnsquestionname", "dnsquery", "dns_query", "dnsqueryname", "dnsrrname"))
+	set(f, "method", first(idx, "method", "httpmethod", "httprequestmethod", "csmethod", "requestmethod"))
+	set(f, "url", first(idx, "url", "urlfull", "urloriginal", "requesturl", "curi", "csuri", "urlfilename", "url_filename"))
+	agent := first(idx, "useragent", "useragentoriginal", "httpuseragent", "cuseragent", "csuseragent", "cs(useragent)", "requestclientapplication")
+	if agent == "" && e.Vendor == "Fortinet" {
+		agent = idx["agent"]
+	}
+	set(f, "user_agent", agent)
 	set(f, "bytes", first(idx, "bytes", "totalbytes", "networkbytes", "size", "length"))
 	if e.Vendor == "Netfilter" || e.Vendor == "Proxmox" {
 		// In UDP logs the second LEN describes the payload, the first is the IP packet.

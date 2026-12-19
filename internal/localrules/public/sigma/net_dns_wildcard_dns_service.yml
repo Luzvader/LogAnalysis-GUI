@@ -1,0 +1,37 @@
+# SigmaHQ https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/dns/net_dns_wildcard_dns_service.yml
+# Detection Rule License (DRL) 1.1 https://github.com/SigmaHQ/Detection-Rule-License
+# LogAnalysis. Acepta un punto final opcional en los sufijos de query.
+title: DNS de servicios de resolución comodín
+id: f999dd41-2586-4ebf-a2fd-e49a4ee18312
+related:
+    - id: 139ddcb3-ba90-4407-b0b1-1838131ce8e7
+      type: derived
+status: experimental
+description: Identifica consultas DNS a subdominios de servicios de resolución comodín.
+author: MahirAli Khan
+tags:
+    - attack.command-and-control
+    - attack.t1071.004
+    - attack.t1568
+logsource:
+    category: dns
+detection:
+    selection:
+        query|endswith:
+            # IP-embedding services (subdomain encodes an arbitrary IP)
+            - '.1u.ms'
+            - '.1u.ms.'
+            - '.backname.io'
+            - '.backname.io.'
+            - '.nip.io'
+            - '.nip.io.'
+            - '.sslip.io'
+            - '.sslip.io.'
+            - '.traefik.me'
+            - '.traefik.me.'
+            - '.xip.io'
+            - '.xip.io.'
+    condition: selection
+falsepositives:
+    - Entornos de desarrollo y pruebas de integración.
+level: medium

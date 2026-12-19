@@ -26,6 +26,31 @@ func parseEvents(t *testing.T, data string) []Event {
 	return result
 }
 
+func TestNetworkDetectionFields(t *testing.T) {
+	for _, tc := range []struct {
+		raw    string
+		fields map[string]string
+	}{
+		{`devid=FGT logid=01 qname=lab.example. httpmethod=PUT agent="Example 1.0"`, map[string]string{"query": "lab.example.", "method": "PUT", "user_agent": "Example 1.0", "agent": "Example 1.0"}},
+		{`{"dns":{"question":{"name":"lab.example"}},"http":{"request":{"method":"GET"}},"user_agent":{"original":"Example"},"url":{"full":"https://lab.example/"}}`, map[string]string{"query": "lab.example", "method": "GET", "user_agent": "Example", "url": "https://lab.example/"}},
+		{"src_ip,c-useragent,cs-method,c-uri\n192.0.2.1,Example,POST,https://lab.example/", map[string]string{"method": "POST", "user_agent": "Example", "url": "https://lab.example/"}},
+		{pan + "THREAT" + network + "lab.example/path,40000,web,medium", map[string]string{"url": "lab.example/path", "url_filename": "lab.example/path"}},
+		{`query=original dns_query=second user_agent=first agent=unrelated`, map[string]string{"query": "original", "user_agent": "first", "dns_query": "second"}},
+		{`dstip=192.0.2.10 hostname=lab.example agent=collector`, map[string]string{"query": "", "user_agent": "", "url": ""}},
+	} {
+		events := parseEvents(t, tc.raw)
+		if len(events) != 1 {
+			t.Fatalf("%s: %d events", tc.raw, len(events))
+		}
+		for k, want := range tc.fields {
+			got, exists := events[0].Fields[k]
+			if got != want || exists != (want != "") {
+				t.Errorf("%s: %s = %q, want %q (present %v)", tc.raw, k, got, want, exists)
+			}
+		}
+	}
+}
+
 func TestFormats(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, vendor string

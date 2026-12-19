@@ -7,7 +7,7 @@ logsource:
 detection:
     allowed:
         action: [accept, accepted, allow, allowed, permit, permitted, pass]
-        protocol: [tcp, udp]
+        protocol: [tcp, udp, '6', '17']
         dst_port: [53, 853]
         src_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 'fc00::/7']
         dst_ip|cidr: [0.0.0.0/0, '::/0']
