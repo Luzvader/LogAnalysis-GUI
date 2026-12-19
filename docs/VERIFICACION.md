@@ -8,7 +8,7 @@ El 19 de diciembre de 2026 se ejecutaron 157 pruebas y subpruebas locales de Go 
 
 | Servidor | Casos | Firewall | Reglas | Biblioteca local | Excel | Asistente | Empaquetador |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 49,2 % | 81,4 % | 91,2 % | 92,0 % | 86,7 % | 90,8 % | 79,1 % | 28,9 % |
+| 49,2 % | 81,4 % | 91,2 % | 92,0 % | 86,7 % | 90,8 % | 79,1 % | 28,3 % |
 
 ### Biblioteca y casos
 
@@ -17,6 +17,8 @@ Se probaron las [20 reglas instaladas](DETECCIONES.md) en las 65 532 filas de UC
 Se reprodujeron y corrigieron dos problemas en las reglas de transporte y las exclusiones de red. Se perdían coincidencias con protocolos numéricos y se podían clasificar IPv4 privadas mapeadas en IPv6 como externas. Las pruebas incluyen 432 comparaciones de las adaptaciones de SigmaHQ y 75 de signature-base, además de las 120 comprobaciones de los YAML originales.
 
 El recorrido con el ZIP de Windows y Edge verificó el buscador, la selección por repositorio, los avisos de campos ausentes, el cambio de nombre de una regla, la autoría en filtros y paneles, la recarga, la exportación e importación y la vista móvil. Se comprobaron los CRC, la licencia de reglas y las sumas SHA-256 de los cinco ZIP.
+
+Se abrió con 0.3 un caso creado con [0.2](https://github.com/Luzvader/LogAnalysis-GUI/commit/eac10efe20c9906f213ef0a338149463f76416930ac85f333150526da62a40c4) que contenía dos consultas DNS, una marca y una nota. Al abrirlo se conservó el índice original con `qname`. Al exportar e importar el ZIP se reconstruyó el índice con el alias `query` en la copia, manteniendo el SHA-256 de la fuente, las columnas elegidas, la marca y la nota. La regla **DNS de servicios de resolución comodín**, de MahirAli Khan, seleccionó solo la fila marcada.
 
 ### Ingesta y detecciones sobre 20 GiB
 
