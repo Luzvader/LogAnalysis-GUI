@@ -1,4 +1,25 @@
-# Verificación de LogAnalysis 0.1
+# Verificación de LogAnalysis
+
+[Inicio](../README.md) · [Datos públicos](DATASETS.md) · [Pruebas de detección](DETECCIONES.md)
+
+## Versión 0.2
+
+La suite local del 19 de diciembre de 2026 ejecutó 137 pruebas y subpruebas en ocho paquetes de Go con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También pasaron la verificación de módulos, el análisis estático y la comprobación de sintaxis de JavaScript. Cobertura de sentencias por paquete en esta ejecución.
+
+| Servidor | Casos | Firewall | Reglas | Biblioteca local | Excel | Asistente | Empaquetador |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 48,0 % | 81,3 % | 91,1 % | 91,6 % | 100 % | 90,8 % | 79,1 % | 28,9 % |
+
+- Se contrastaron [6 293 733 eventos adicionales](DATASETS.md), incluidos 6 083 409 mensajes syslog generales de Cyber Czech. La suma incluye tráfico de red, registros de firewall y mensajes de otros servicios.
+- Se comprobaron seis reglas locales con UCI y Elastic. Cinco son Sigma y pasaron también la validación del esquema oficial y la lectura con pySigma 2.5.0. Ocho reglas externas de SigmaHQ generaron 120 comparaciones correctas, nueve positivas y 111 negativas.
+- Las 17 muestras de Elastic conservaron las 1448 líneas. La versión anterior mostraba 922 campos distintos. Ahora hay 919 porque en una fila IPv6 de pfSense se reconocen los puertos y la longitud en lugar de tres campos numerados. Se contrastaron ambas versiones evento a evento.
+- Se probó la apertura de una base real creada con el ejecutable 0.1 y la importación de su ZIP. Las notas y columnas sobrevivieron en los dos casos. Las pruebas verifican el aislamiento de las marcas y rechazan una copia con una marca reasignada.
+- El recorrido de navegador cubre los dos paneles laterales, atajos, preferencias, selección de una regla local, clasificación, recuperación tras recarga, exportación, restauración y retirada de la marca. Se utilizó un proveedor simulado y se comprobó que la nota del evento no se incorporaba al cuerpo enviado.
+- Se compilaron cinco paquetes portables y se comprobaron los ZIP y sus sumas SHA-256. Se probó el ejecutable empaquetado en Windows y se comprobó la interfaz en Edge y en Chrome sobre Linux. Quedan fuera de esta prueba los modelos comerciales y la evaluación de la calidad de sus respuestas.
+
+Para repetir todas las verificaciones de datos, configura las rutas de [las muestras nuevas](DATASETS.md) y [SigmaHQ y UCI](DETECCIONES.md). El benchmark de 20 GiB de la versión anterior se documenta debajo. No se repitió como parte de esta ronda.
+
+## Versión 0.1
 
 Pruebas del 19 de diciembre de 2026 en Windows amd64, Ryzen 7 5800X, 32 GiB de RAM y Go 1.27.5. Se usaron directorios temporales separados, datos sintéticos y muestras públicas. Ningún archivo de laboratorio ni credencial se incluye en el repositorio.
 

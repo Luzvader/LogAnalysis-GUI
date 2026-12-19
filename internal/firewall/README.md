@@ -14,7 +14,8 @@
 | Sophos | [SFOS](https://docs.sophos.com/nsg/sophos-firewall/21.5/syslog/index.html) | Campos de firewall de texto, regla y subtipo. |
 | Cisco | [ASA](https://www.cisco.com/c/en/us/td/docs/security/asa/syslog/asa-syslog/syslog-messages-302003-to-342008.html) y prefijo FTD | Patrones de conexión Built, Teardown y Deny con direcciones, interfaces y puertos. Se prueba el orden de extremos en Built outbound. |
 | Juniper | [SRX RT_FLOW_SESSION](https://apps.juniper.net/syslog-explorer/?msg=RT_FLOW_SESSION_CLOSE&rel=22.2R3&sw=Junos+OS) | Campos estructurados y pares de extremos en texto. |
-| pfSense | [filterlog](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) | Posiciones IPv4 e IPv6, campos IP y puertos TCP o UDP. |
+| pfSense | [filterlog](https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html) y syslog RFC 5424 | Separa el identificador de regla de la cabecera. Posiciones IPv4 e IPv6 y puertos TCP o UDP sin distinguir mayúsculas. |
+| Netfilter y Proxmox | [Mensajes del kernel y registros de Proxmox Firewall](../../docs/DATASETS.md) | IP, puertos y longitud del paquete. En Proxmox se extraen también VMID, cadena, fecha con desplazamiento y acción cuando aparece. |
 | Windows Firewall | Texto con `#Fields:` | Nombres obtenidos del archivo, registros separados por espacios. |
 
 ## Formatos transversales
