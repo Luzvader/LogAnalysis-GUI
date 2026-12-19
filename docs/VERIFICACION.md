@@ -2,6 +2,41 @@
 
 [Inicio](../README.md) · [Datos públicos](DATASETS.md) · [Pruebas de detección](DETECCIONES.md)
 
+## Versión 0.3
+
+El 19 de diciembre de 2026 se ejecutaron 157 pruebas y subpruebas locales de Go en ocho paquetes con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También se verificaron los módulos, el análisis estático y la sintaxis de JavaScript.
+
+| Servidor | Casos | Firewall | Reglas | Biblioteca local | Excel | Asistente | Empaquetador |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 49,2 % | 81,4 % | 91,2 % | 92,0 % | 86,7 % | 90,8 % | 79,1 % | 28,9 % |
+
+### Biblioteca y casos
+
+Se probaron las [20 reglas instaladas](DETECCIONES.md) en las 65 532 filas de UCI y en las 1448 líneas de las 17 muestras de Elastic verificadas por SHA-256. El ejecutable de Windows devolvió 920 campos en Elastic. Se identificaron cuatro eventos con consulta DNS, seis con agente HTTP, 240 con URL o nombre de archivo y 21 con método. La ausencia de coincidencias en una regla puede reflejar que la exportación carece de campos relevantes.
+
+Se reprodujeron y corrigieron dos problemas en las reglas de transporte y las exclusiones de red. Se perdían coincidencias con protocolos numéricos y se podían clasificar IPv4 privadas mapeadas en IPv6 como externas. Las pruebas incluyen 432 comparaciones de las adaptaciones de SigmaHQ y 75 de signature-base, además de las 120 comprobaciones de los YAML originales.
+
+El recorrido con el ZIP de Windows y Edge verificó el buscador, la selección por repositorio, los avisos de campos ausentes, el cambio de nombre de una regla, la autoría en filtros y paneles, la recarga, la exportación e importación y la vista móvil. Se comprobaron los CRC, la licencia de reglas y las sumas SHA-256 de los cinco ZIP.
+
+### Ingesta y detecciones sobre 20 GiB
+
+Se repitió [BenchmarkVolume](../internal/cases/volume_test.go) en Windows, con Go 1.27.5 y un Ryzen 7 5800X. Cada pasada importó 10 485 760 copias de un registro de firewall de 2048 bytes. Se comprobaron las diez últimas filas, el recuento por IP y los resultados de dos reglas sencillas. Sigma exigió una denegación al puerto 443. YARA buscó una cadena literal de denegación en el registro original. Cada regla encontró los 10 485 760 eventos y se comprobó el total de su filtro.
+
+| Pasada | Ingesta | Filtro y agrupación | Sigma | YARA |
+|---|---:|---:|---:|---:|
+| Lectura de todas las columnas | 271,53 s | 4,18 s | 72,70 s | 133,54 s |
+| Lectura exclusiva del raw para YARA | 267,13 s | 3,46 s | 63,26 s | 69,21 s |
+
+El recorrido YARA tardó un 48,2 % menos en esta comparación al evitar descomprimir columnas y construir un mapa de campos por registro. Las mediciones corresponden a una pasada por variante con otras pruebas en curso. Los datos repetidos favorecen la compresión y el índice final ocupó 58 957 824 bytes. Los tiempos no incluyen subida HTTP ni permiten estimar una muestra heterogénea de 20 GiB o el coste de todas las firmas instaladas.
+
+### Prueba de IA local
+
+Se utilizó [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9) con [llama.cpp b13368](https://github.com/ggml-org/llama.cpp/releases/tag/b13368) en CPU, temperatura 0, semilla 42, contexto de 4096 y RTK OSS 1.4.0. El caso sintético tenía tres destinos con tres aceptaciones a 443 y una denegación a 80 por destino. Se contrastaron las respuestas y vistas con los agregados reales del caso.
+
+Con las mismas nueve consultas, las dos preguntas de recuento dieron resultados correctos. Al precisar el formato de respuesta, las vistas correctas pasaron de una a cuatro de las siete solicitadas. El servidor rechazó dos propuestas. Una tercera tenía un formato válido pero añadió un filtro y agrupó por un campo distinto del solicitado. Revisa siempre los criterios antes de aplicar una vista.
+
+El tiempo mediano con el modelo ya cargado fue de 2,79 segundos. Los cuerpos de petición ocuparon entre 1257 y 1467 bytes, de 171 a 179 menos que los mismos agregados en JSON. La diferencia se midió en bytes. El ensayo usa la misma muestra para ajustar y evaluar la instrucción y no estima el rendimiento en otros casos. No se hicieron llamadas comerciales.
+
 ## Versión 0.2
 
 La suite local del 19 de diciembre de 2026 ejecutó 137 pruebas y subpruebas en ocho paquetes de Go con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También pasaron la verificación de módulos, el análisis estático y la comprobación de sintaxis de JavaScript. Cobertura de sentencias por paquete en esta ejecución.
@@ -66,7 +101,7 @@ La prueba específica con RTK activo produjo un cuerpo de 2023 bytes, 83 menos q
 
 ## Repetición
 
-Desde la raíz, descarga la muestra UCI fuera del proyecto y define `LOGANALYSIS_UCI` con su ruta absoluta. Si falta, solo se omite esa prueba.
+Desde la raíz, configura las rutas de [las muestras de laboratorio](DATASETS.md) y [SigmaHQ y UCI](DETECCIONES.md). Las pruebas que dependen de rutas ausentes se omiten.
 
 ```sh
 go mod verify

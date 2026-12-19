@@ -24,6 +24,7 @@ Usa un documento YAML con `detection` y `condition`. Los nombres de campo distin
 - `cased` exige coincidencia de mayúsculas. Funciona solo o tras `contains`, `startswith` y `endswith`. Consulta la [lista oficial de modificadores](https://sigmahq.io/sigma-specification/specification/sigma-appendix-modifiers.html).
 - Se admiten comparaciones de texto sin distinguir mayúsculas, `*`, `?`, `contains`, `startswith`, `endswith`, `all` al final, `exists`, `cidr`, `gt`, `gte`, `lt`, `lte` con enteros de 64 bits y `re` con sintaxis Go y opción `i`, `m` o `s`.
 - Cada condición admite hasta 2048 bytes. Se admiten paréntesis, `and`, `or`, `not`, `1 of them`, `all of them`, patrones como `1 of seleccion*` y listas de condiciones. Los cuantificadores omiten las selecciones que empiezan por `_`.
+- En `cidr`, una dirección IPv4 mapeada en IPv6 se contrasta con su representación original y con la IPv4 equivalente. Por ejemplo, `::ffff:10.0.0.5` también pertenece a `10.0.0.0/8` para el filtro. Las reglas instaladas de transporte admiten `tcp` y `udp`, además de los códigos nativos 6 y 17.
 - Sin correlaciones, agregaciones, tablas de equivalencias ni expansión de marcadores. Las claves superiores descriptivas se ignoran.
 
 Consulta la [especificación de Sigma](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html) y la [gramática de condiciones de sigma-go](https://github.com/bradleyjkemp/sigma-go).
@@ -40,7 +41,7 @@ rule Bloqueo {
 }
 ```
 
-El motor [Yargo](https://github.com/sansecio/yargo) compara en memoria los bytes del registro `raw`. Una coincidencia de cualquier regla selecciona el evento. `filesize` y las posiciones se refieren al registro. Admite cadenas, `nocase`, `fullword`, literales hexadecimales, algunas expresiones regulares RE2, `at` con posición literal, operadores booleanos, `any of` y `all of`.
+El motor [Yargo](https://github.com/sansecio/yargo) compara en memoria los bytes del registro `raw`. Una coincidencia de cualquier regla selecciona el evento. `filesize` y las posiciones se refieren al registro. Admite cadenas, `nocase`, `fullword`, literales hexadecimales, algunas expresiones regulares RE2, `at` con posición literal, operadores booleanos, `any of` y `all of`. El editor admite también las formas equivalentes `1 of them` y `1 of ($x*)`. Otros umbrales numéricos quedan fuera de este subconjunto.
 
 Las reglas con expresiones regulares o hexadecimal complejo requieren registros de hasta 512 bytes por la ventana de comprobación de Yargo. El análisis devuelve un error al superar ese límite. Para mensajes largos usa literales o `raw|re` en Sigma. Yargo requiere fragmentos literales para las expresiones regulares y rechaza las que necesitan un barrido completo. Las búsquedas de texto están limitadas a un segundo por evento en el motor y a 2 097 152 bytes divididos entre el número de patrones compilados.
 

@@ -27,6 +27,8 @@
 
 ## Convenciones y límites
 
+- Desde 0.3 se añaden campos para las [reglas de red](../../docs/DETECCIONES.md). Se reconocen nombres DNS como `qname`, `dns.question.name` o `dns_query` en `query`. Una dirección IP o un nombre de equipo no se interpretan como consulta DNS. Se mantiene el punto final de los nombres completos.
+- Para HTTP, `user_agent` admite `c-useragent`, `http.user_agent`, `user_agent.original` y `agent` en Fortinet. `method` admite `cs-method` y `httpmethod`. `url` admite `c-uri`, `url.full` y `url_filename`. Este último también puede contener un nombre de archivo. Contrasta el tipo de evento y el texto original.
 - Se conservan las claves nativas. Las repetidas llevan sufijo numérico. Cuando hay información suficiente se añaden `timestamp`, `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, `action`, `rule` y `bytes`. Las acciones conservan la terminología del fabricante. Para derivar `bytes` se requiere el total explícito o ambos contadores sin desbordamiento.
 - Las fechas Unix de 10, 13, 16 o 19 cifras se convierten a UTC. Se incorpora el desplazamiento horario explícito a fechas y horas compatibles. En ausencia de zona o año se conserva el texto, sin suponer la ubicación del dispositivo. Si cambia un `timestamp` nativo, el valor anterior queda en `timestamp_original`.
 - El lector admite UTF-8 y UTF-16 LE o BE con BOM. El texto raw excluye el BOM y el final de línea exterior. Se omiten las líneas vacías, cabeceras y metadatos W3C. El archivo de origen es la referencia para comparar bytes.

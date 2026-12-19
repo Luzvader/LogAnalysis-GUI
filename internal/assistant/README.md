@@ -6,6 +6,18 @@ Usa un proveedor compatible con [Chat Completions](https://developers.openai.com
 - Para OpenAI, indica `https://api.openai.com/v1/chat/completions`, el modelo y tu clave. Revisa las condiciones del proveedor antes de compartir datos.
 - Un servidor compartido requiere `LOGANALYSIS_AI_ENDPOINT`. Esta variable fija el único destino permitido. Para una red privada aislada puede ser `http://ollama:11434/v1/chat/completions`. Elige HTTPS si hay datos o claves sensibles. Sin esa variable solo se admite HTTP hacia loopback. Se rechazan redirecciones, parámetros y credenciales en la URL.
 
+## Ejemplo con un modelo local
+
+Si ya dispones de llama.cpp y un modelo GGUF compatible con conversación, puedes iniciar un servidor local. En la [prueba con Qwen2.5 1.5B](../../docs/VERIFICACION.md#prueba-de-ia-local) se utilizó el siguiente perfil en CPU. Sustituye la ruta al archivo por la tuya.
+
+```sh
+llama-server -m qwen.gguf -a qwen-fwlabs --host 127.0.0.1 --port 8080 --offline --no-ui --seed 42 --temp 0 -ngl 0 -t 3 -tb 3 -c 4096 -np 1
+```
+
+En **Asistente IA** introduce `http://127.0.0.1:8080/v1/chat/completions` como destino y `qwen-fwlabs` como modelo. La dirección local corresponde al equipo donde se ejecuta LogAnalysis. El modelo y llama.cpp se instalan por separado.
+
+Prueba «Crea un panel con un gráfico por acción y otro por IP de destino sin filtros». Despliega **Vista propuesta** y comprueba que los gráficos corresponden a `action` y `dst_ip`, y que `filters` está vacío. El botón **Aplicar vista propuesta** conserva los filtros anteriores. Límpialos antes de preguntar si quieres trabajar con todo el caso.
+
 ## Qué se comparte
 
 La vista previa se prepara en el servidor de LogAnalysis sin contactar al proveedor. Al confirmar, el servidor verifica que el cuerpo y el destino coinciden con la vista previa y envía el JSON por POST. La clave se emplea en la cabecera de autorización. Este módulo no guarda claves, historial ni respuestas en disco.

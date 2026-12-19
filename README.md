@@ -42,7 +42,7 @@ El navegador abre la aplicación. Si ya tienes un paquete, extrae el ZIP complet
 | | |
 | --- | --- |
 | **Explorar** | Alterna entre el texto raw y las columnas detectadas. Combina filtros, selecciona intervalos del histograma y abre el registro de origen. |
-| **Investigar** | Ejecuta reglas Sigma o YARA por evento. Hay seis plantillas locales editables y un cargador de reglas externas. |
+| **Investigar** | Filtra las 14 reglas Sigma y 6 YARA por origen, autor o campos disponibles. Ejecuta una de ellas sin conexión o carga una propia. |
 | **Clasificar** | Marca una fila, asígnale una categoría propia y anota el motivo. La vista **Relevantes** reúne las selecciones de cada caso. |
 | **Comparar** | Crea paneles por campo. Pulsa una frecuencia para volver a los eventos que la componen. |
 | **Consultar** | Abre el asistente junto a la tabla con <kbd>Alt</kbd> + <kbd>I</kbd>. Revisa los agregados antes de enviarlos y decide si aplicas los filtros o gráficos propuestos. |
@@ -51,13 +51,19 @@ El navegador abre la aplicación. Si ya tienes un paquete, extrae el ZIP complet
 <table>
   <tr>
     <td width="50%"><a href="docs/marcas.png"><img src="docs/marcas.png" alt="Inspector de eventos con categoría y nota"></a></td>
-    <td width="50%"><a href="docs/reglas.png"><img src="docs/reglas.png" alt="Biblioteca local y editor Sigma"></a></td>
+    <td width="50%"><a href="docs/reglas.png"><img src="docs/reglas.png" alt="Reglas de SigmaHQ, autoría y aviso de campos ausentes en el caso"></a></td>
   </tr>
   <tr>
     <td align="center"><a href="docs/CASOS.md">Marcadores y clasificación</a></td>
     <td align="center"><a href="docs/DETECCIONES.md">Detecciones locales</a></td>
   </tr>
 </table>
+
+### Reglas de la comunidad
+
+La aplicación incluye [nueve adaptaciones de SigmaHQ](internal/localrules/public/sigma) y [cinco reglas de signature-base](internal/localrules/public/yara) para analizar tráfico, consultas DNS y solicitudes web. Prueba **Puertos de protocolos en texto claro** y **URI de minería Stratum** en el laboratorio de ejemplo. Deberías obtener 188 eventos y un evento, respectivamente.
+
+El código de LogAnalysis se distribuye bajo [Apache 2.0](LICENSE). Las reglas externas conservan la [Detection Rule License 1.1](https://github.com/SigmaHQ/Detection-Rule-License) y los créditos de sus autores. Consulta [qué busca cada regla y cómo interpretar los resultados](docs/DETECCIONES.md).
 
 ## Compatibilidad
 
