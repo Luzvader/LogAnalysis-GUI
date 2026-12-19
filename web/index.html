@@ -9,33 +9,70 @@
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <aside>
+    <aside id="rail" aria-label="Menú principal">
       <div class="brand">
         <img src="/mark.svg" alt="" width="34" /><b>Log<span>Analysis</span></b>
       </div>
       <button id="cases" class="case">
         <i data-icon="folder"></i><span id="caseName">Seleccionar caso</span><i data-icon="down"></i>
       </button>
-      <div class="eyebrow">INVESTIGACIÓN</div>
-      <nav id="nav"></nav>
-      <div class="eyebrow">CASO ACTUAL</div>
-      <nav id="tools"></nav>
+      <details open>
+        <summary class="eyebrow">Investigación</summary>
+        <nav id="nav" aria-label="Investigación"></nav>
+      </details>
+      <details open>
+        <summary class="eyebrow">Caso actual</summary>
+        <nav id="tools" aria-label="Caso actual"></nav>
+      </details>
       <div class="spacer"></div>
+      <nav aria-label="Preferencias">
+        <button id="settings" title="Configurar vista" aria-label="Configurar vista">
+          <i data-icon="settings"></i><span>Configurar vista</span>
+        </button>
+        <button id="keys" title="Atajos de teclado" aria-label="Atajos de teclado">
+          <i data-icon="keys"></i><span>Atajos de teclado</span>
+        </button>
+      </nav>
       <div id="storage"></div>
-      <div class="local"><i class="led"></i><span id="status">Servidor local</span><small>v0.1</small></div>
+      <div class="local"><i class="led"></i><span id="status">Servidor local</span><small>v0.2</small></div>
     </aside>
     <main>
       <header>
+        <button
+          id="toggleMenu"
+          class="quiet"
+          title="Alternar menú (Alt+B)"
+          aria-controls="rail"
+          aria-keyshortcuts="Alt+B"
+          aria-label="Alternar menú"
+        >
+          <i data-icon="menu"></i>
+        </button>
         <div class="crumb">
           <button id="home">Casos</button><span>/</span><strong id="bread">Inicio</strong>
         </div>
         <div class="spacer"></div>
-        <span id="saved"></span
-        ><button id="export" title="Exportar caso"><i data-icon="share"></i>Exportar caso</button
-        ><button class="primary" id="upload"><i data-icon="plus"></i>Añadir logs</button>
+        <span id="saved"></span>
+        <button id="export" title="Exportar caso" aria-label="Exportar caso">
+          <i data-icon="share"></i><span>Exportar caso</span>
+        </button>
+        <button class="primary" id="upload"><i data-icon="plus"></i>Añadir logs</button>
+        <button
+          id="toggleChat"
+          data-route="ai"
+          title="Asistente IA (Alt+I)"
+          aria-label="Asistente IA"
+          aria-controls="chat"
+          aria-keyshortcuts="Alt+I"
+          aria-expanded="false"
+        >
+          <i data-icon="bot"></i><span>Asistente IA</span>
+        </button>
       </header>
       <section id="workspace"></section>
     </main>
+    <section id="chat" aria-label="Asistente IA" hidden></section>
+    <button id="shade" hidden aria-label="Cerrar panel lateral"></button>
     <dialog id="modal"></dialog>
     <div id="toast" role="status" hidden></div>
     <div id="busy" hidden>

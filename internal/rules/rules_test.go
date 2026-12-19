@@ -9,7 +9,7 @@ func TestRules(t *testing.T) {
 	record := "src=192.0.2.7 dstport=443 action=DENY"
 	fields := map[string]string{
 		"vendor": "Fortinet", "src_ip": "192.0.2.7", "dst_port": "443",
-		"action": "DENY", "note": "a*b", "empty": "",
+		"action": "DENY", "note": "a*b", "empty": "", "verdict": "deny",
 	}
 	for _, tt := range []struct {
 		name, kind, source string
@@ -27,6 +27,15 @@ detection:
   filter: {action: allow}
   condition: all of sel* and not filter`, true},
 		{"Numbers", "sigma", `detection: {a: {dst_port|gt: 500}, condition: a}`, false},
+		{"Different", "sigma", `detection: {a: {action|neq: [allow, drop], dst_port|neq: 53}, condition: a}`, true},
+		{"Excluded", "sigma", `detection: {a: {action|neq: [allow, deny]}, condition: a}`, false},
+		{"MissingDifferent", "sigma", `detection: {a: {unknown|neq: deny}, condition: a}`, false},
+		{"FieldRef", "sigma", `detection: {a: {verdict|fieldref: action}, condition: a}`, true},
+		{"FieldRefDifferent", "sigma", `detection: {a: {action|fieldref|neq: vendor}, condition: a}`, true},
+		{"FieldRefMissing", "sigma", `detection: {a: {action|fieldref|neq: unknown}, condition: a}`, false},
+		{"Cased", "sigma", `detection: {a: {action|cased: 'D*', vendor|contains|cased: Fort}, condition: a}`, true},
+		{"CaseMismatch", "sigma", `detection: {a: {action|cased: 'd*'}, condition: a}`, false},
+		{"CasedExact", "sigma", `detection: {a: {action|cased: deny}, condition: a}`, false},
 		{"Missing", "sigma", `detection: {a: {empty: '', extra: null}, condition: a}`, true},
 		{"Empty", "sigma", `detection: {a: {extra: ''}, condition: a}`, false},
 		{"Exists", "sigma", `detection: {a: {empty|exists: true, extra|exists: false}, condition: a}`, true},
@@ -72,6 +81,10 @@ func TestRejectInvalid(t *testing.T) {
 			"detection: {a: [x], a: [y], condition: a}",
 			"detection: {a: [x], condition: a}\n---\ntitle: ignored",
 			"detection: {a: {action|unknown: deny}, condition: a}",
+			"detection: {a: {action: [deny, null]}, condition: a}",
+			"detection: {a: {action|neq: null}, condition: a}",
+			"detection: {a: {action|fieldref: ''}, condition: a}",
+			"detection: {a: {action|fieldref: 42}, condition: a}",
 			"detection: {a: {action|re: '['}, condition: a}",
 			"detection: {a: {src_ip|cidr: invalid}, condition: a}",
 			"detection: {a: {dst_port|gt: ABC}, condition: a}",

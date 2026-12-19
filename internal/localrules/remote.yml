@@ -1,0 +1,20 @@
+title: Acceso remoto permitido
+status: test
+description: Localiza sesiones permitidas hacia los puertos habituales de SSH, RDP o VNC.
+author: LogAnalysis
+logsource:
+    category: firewall
+detection:
+    allowed:
+        action: [accept, accepted, allow, allowed, permit, permitted, pass]
+    tcp:
+        protocol: tcp
+        dst_port: [22, 3389, 5900]
+    udp:
+        protocol: udp
+        dst_port: 3389
+    condition: allowed and (tcp or udp)
+falsepositives:
+    - Accesos autorizados de soporte o administración.
+    - Otros servicios que comparten los mismos puertos.
+level: low

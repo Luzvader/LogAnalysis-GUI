@@ -1,0 +1,13 @@
+title: Sesión de gran volumen
+status: test
+description: Detecta registros con un total de al menos 100 MiB sin inferir el sentido de la transferencia.
+author: LogAnalysis
+logsource:
+    category: firewall
+detection:
+    large:
+        bytes|gte: 104857600
+    condition: large
+falsepositives:
+    - Copias de seguridad y distribución de actualizaciones.
+level: low

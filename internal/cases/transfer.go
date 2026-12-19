@@ -24,8 +24,17 @@ func (s Store) Export(ctx context.Context, w io.Writer, c Case) error {
 	if err != nil {
 		return err
 	}
-	if err = json.NewEncoder(m).Encode(manifest{1, c}); err != nil {
+	version := 1
+	if c.MarkCount > 0 {
+		version = 2
+	}
+	if err = json.NewEncoder(m).Encode(manifest{version, c}); err != nil {
 		return err
+	}
+	if version == 2 {
+		if err = s.exportMarks(ctx, z, c); err != nil {
+			return err
+		}
 	}
 	for _, src := range c.Sources {
 		if !validID.MatchString(src.ID) {
@@ -72,7 +81,7 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if len(z.File) > 10001 {
+	if len(z.File) > 10002 {
 		return "", errors.New("demasiadas fuentes")
 	}
 	entries := make(map[string]*zip.File)
@@ -96,8 +105,12 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 		return "", e
 	}
 	var m manifest
-	if json.Unmarshal(data, &m) != nil || m.Version != 1 || len(entries) != len(m.Case.Sources)+1 {
+	if json.Unmarshal(data, &m) != nil || (m.Version != 1 && m.Version != 2) || len(entries) != len(m.Case.Sources)+m.Version {
 		return "", errors.New("paquete no compatible")
+	}
+	marks := entries["marks.jsonl"]
+	if m.Version == 2 && (marks == nil || m.Case.MarkCount < 1 || marks.UncompressedSize64 > 1<<30) || m.Version == 1 && m.Case.MarkCount != 0 {
+		return "", errors.New("lista de marcas no válida")
 	}
 	v := m.Case.View
 	// Imported rules remain inert until the analyst explicitly runs them.
@@ -127,6 +140,11 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 				v.Filter.Source = added.ID
 			}
 		}
+		if m.Version == 2 {
+			if err := importMarks(ctx, db, marks, m.Case.MarkCount); err != nil {
+				return err
+			}
+		}
 		return Save(ctx, db, v)
 	})
 }
@@ -151,6 +169,7 @@ func (s Store) List(ctx context.Context) ([]Case, error) {
 			return nil, e
 		}
 		c.View = View{}
+		c.Categories = nil
 		c.Sources = nil
 		c.Fields = nil
 		out = append(out, c)

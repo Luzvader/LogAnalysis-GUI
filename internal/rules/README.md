@@ -1,5 +1,7 @@
 # Reglas locales por evento
 
+[Cómo ejecutar las plantillas y comprobar coincidencias](../../docs/DETECCIONES.md)
+
 Se admite texto UTF-8 de hasta 64 KiB. La regla se compila una vez. Cada coincidencia indica que el evento cumple los criterios de búsqueda. Confirma los hallazgos con el original.
 
 ## Sigma
@@ -18,6 +20,8 @@ detection:
 Usa un documento YAML con `detection` y `condition`. Los nombres de campo distinguen mayúsculas y coinciden con las columnas. `raw` representa el registro completo. `logsource` es un metadato. Para restringir la búsqueda a un fabricante incluye `vendor` en la selección. Los valores ausentes se distinguen de las cadenas vacías. Pon comillas en fechas y códigos con ceros iniciales.
 
 - Un mapa exige que se cumplan todos sus elementos. Las listas de mapas o valores admiten cualquiera. Las listas de palabras buscan en el texto completo.
+- `fieldref` compara con otro campo y `fieldref|neq` exige que ambos existan y difieran. `neq` exige un campo presente que no coincida con ninguno de los valores proporcionados. Para buscar un campo ausente usa `null` por separado, sin mezclarlo en una lista.
+- `cased` exige coincidencia de mayúsculas. Funciona solo o tras `contains`, `startswith` y `endswith`. Consulta la [lista oficial de modificadores](https://sigmahq.io/sigma-specification/specification/sigma-appendix-modifiers.html).
 - Se admiten comparaciones de texto sin distinguir mayúsculas, `*`, `?`, `contains`, `startswith`, `endswith`, `all` al final, `exists`, `cidr`, `gt`, `gte`, `lt`, `lte` con enteros de 64 bits y `re` con sintaxis Go y opción `i`, `m` o `s`.
 - Cada condición admite hasta 2048 bytes. Se admiten paréntesis, `and`, `or`, `not`, `1 of them`, `all of them`, patrones como `1 of seleccion*` y listas de condiciones. Los cuantificadores omiten las selecciones que empiezan por `_`.
 - Sin correlaciones, agregaciones, tablas de equivalencias ni expansión de marcadores. Las claves superiores descriptivas se ignoran.

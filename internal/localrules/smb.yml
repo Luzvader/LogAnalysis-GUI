@@ -1,0 +1,20 @@
+title: SMB fuera de redes privadas
+status: test
+description: Revisa tráfico permitido desde direcciones privadas hacia TCP 445 fuera de los rangos excluidos.
+author: LogAnalysis
+logsource:
+    category: firewall
+detection:
+    allowed:
+        action: [accept, accepted, allow, allowed, permit, permitted, pass]
+        protocol: tcp
+        dst_port: 445
+        src_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 'fc00::/7']
+        dst_ip|cidr: [0.0.0.0/0, '::/0']
+    excluded:
+        dst_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16, 'fc00::/7', 'fe80::/10', '::1/128']
+    condition: allowed and not excluded
+falsepositives:
+    - Almacenamiento en la nube autorizado.
+    - Redes corporativas con direcciones públicas.
+level: medium

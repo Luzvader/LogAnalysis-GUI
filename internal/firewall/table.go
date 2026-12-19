@@ -149,6 +149,10 @@ func positional(e *Event) (bool, error) {
 	}
 	if len(cols) >= 17 && (cols[6] == "pass" || cols[6] == "block" || cols[6] == "match") && (cols[8] == "4" || cols[8] == "6") {
 		e.Vendor = "pfSense"
+		if strings.Contains(cols[0], " filterlog ") {
+			i := strings.LastIndexByte(cols[0], ' ')
+			e.Fields["syslog_header"], cols[0] = cols[0][:i], cols[0][i+1:]
+		}
 		names := "rule subrule anchor tracker interface reason action direction ip_version "
 		if cols[8] == "4" {
 			names += "tos ecn ttl id offset flags protocol_id protocol "
@@ -160,7 +164,7 @@ func positional(e *Event) (bool, error) {
 		if cols[8] == "6" {
 			proto = cols[12]
 		}
-		if proto == "tcp" || proto == "udp" {
+		if strings.EqualFold(proto, "tcp") || strings.EqualFold(proto, "udp") {
 			names += "src_port dst_port data_length tcp_flags sequence ack window urg options"
 		}
 		return true, columns(e.Fields, strings.Fields(names), cols)

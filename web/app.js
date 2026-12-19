@@ -4,6 +4,10 @@ const $ = (s) => document.querySelector(s),
 const work = $('#workspace'),
   modal = $('#modal')
 const icons = {
+  menu: 'M3 5h18v14H3zM10 5v14',
+  saved: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
+  keys: 'M2 5h20v14H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
+  settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
   folder: 'M3 19V5h6l2 3h10v11z',
   down: 'm6 9 6 6 6-6',
   plus: 'M12 5v14M5 12h14',
@@ -54,13 +58,13 @@ let catalog = {},
   notice,
   saveTimer,
   historyAI = [],
-  draft = {},
+  library,
   lastSave = Promise.resolve()
 const routes = {
   search: ['Explorador', 'search'],
   board: ['Paneles', 'board'],
   rules: ['Detecciones', 'shield'],
-  ai: ['Asistente IA', 'bot'],
+  saved: ['Relevantes', 'saved'],
   sources: ['Fuentes', 'database'],
   notes: ['Notas', 'file'],
 }
@@ -171,19 +175,34 @@ async function save() {
   }
 }
 function sidebar() {
-  $('#export').hidden = $('#upload').hidden = !c
+  $('#export').hidden = $('#upload').hidden = $('#toggleChat').hidden = !c
+  $('#toggleChat').disabled = !c?.Total
+  const active = screen === 'search' && v?.Filter.Marked ? 'saved' : screen
   $('#bread').textContent = c?.Name || 'Inicio'
   $('#caseName').textContent = c?.Name || 'Seleccionar caso'
   const nav = (keys) =>
     keys
       .map(
         (k) =>
-          `<button data-route="${k}" class="${screen === k && c ? 'active' : ''}" title="${routes[k][0]}" aria-label="${routes[k][0]}">${icon(routes[k][1])}<span>${routes[k][0]}</span>${k === 'sources' && c ? '<small>' + c.Sources.length + '</small>' : ''}</button>`,
+          `<button data-route="${k}" class="${active === k && c ? 'active' : ''}" title="${routes[k][0]}" aria-label="${routes[k][0]}">${icon(routes[k][1])}<span>${routes[k][0]}</span>${k === 'sources' && c ? '<small>' + c.Sources.length + '</small>' : k === 'saved' && c ? '<small id="markedCount">' + num(c.MarkCount) + '</small>' : ''}</button>`,
       )
       .join('')
-  $('#nav').innerHTML = nav(['search', 'board', 'rules', 'ai'])
+  $('#nav').innerHTML = nav(['search', 'saved', 'board', 'rules'])
   $('#tools').innerHTML = nav(['sources', 'notes'])
-  $$('[data-route]').forEach((b) => (b.onclick = () => (c ? navigate(b.dataset.route) : chooseCase())))
+  $$('#rail [data-route]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (narrow.matches) setMenu(false)
+        if (!c) return chooseCase()
+        const to = b.dataset.route
+        if (to === 'saved') return showMarks()
+        if (to === 'search' && v.Filter.Marked) {
+          v.Filter = { Equals: {} }
+          return refresh('search')
+        }
+        navigate(to)
+      }),
+  )
   $('#storage').innerHTML = c
     ? `<small>${num(c.Total)} eventos<br>${bytes(c.Sources.reduce((n, x) => n + x.Size, 0))} en originales</small>`
     : ''
@@ -193,7 +212,8 @@ async function openCase(id) {
   const data = await api('info', {}, undefined, id)
   if (c?.ID !== id) {
     historyAI = []
-    draft = {}
+    setChat(false)
+    $('#chat').replaceChildren()
   }
   c = data
   v = c.View
@@ -229,7 +249,8 @@ function navigate(next) {
     $('#drop').onclick = () => $('#input').click()
     return
   }
-  ;({ search: explore, board: dashboard, sources, notes, rules, ai })[next]()
+  ;({ search: explore, board: dashboard, sources, notes, rules })[next]()
+  chatContext()
 }
 function welcome() {
   sidebar()
@@ -400,6 +421,14 @@ const utc = (s) => new Date(s * 1000).toISOString().slice(0, 19).replace('T', ' 
 function chips() {
   const f = v.Filter
   let items = []
+  if (f.Marked)
+    items.push([
+      'Relevantes' + (f.Category ? ' · ' + f.Category : ''),
+      () => {
+        f.Marked = false
+        f.Category = ''
+      },
+    ])
   if (f.Text) items.push(['Texto · ' + f.Text, () => (f.Text = '')])
   if (f.Source) items.push(['Fuente · ' + src(f.Source), () => (f.Source = '')])
   if (f.Rule) items.push(['Regla · ' + f.Rule, () => (f.Rule = '')])
@@ -494,7 +523,7 @@ function filterDialog() {
   }
 }
 function timeline(s) {
-  $('#hits').textContent = num(s.Total) + ' eventos'
+  $('#hits').textContent = num(s.Total) + (s.Total === 1 ? ' evento' : ' eventos')
   const peak = Math.max(...s.Bins)
   if (!peak) {
     $('#timeline').hidden = true
@@ -528,23 +557,50 @@ function cell(k, val) {
   }
   return `<td class="${k.endsWith('_ip') ? 'ip' : ''}" title="${text}">${text}</td>`
 }
-function detail(r) {
+function detail(r, onMark) {
   const pairs = Object.entries(r.Fields)
   dialog(
     'Evento #' + num(r.ID),
-    `<p class="break">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}</p><h3>Raw</h3><pre>${esc(r.Raw)}</pre><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
+    `<p class="break">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}</p><section id="annotate" class="stack"></section><h3>Raw</h3><pre>${esc(r.Raw)}</pre><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
     'drawer',
   )
+  const m = r.Mark
+  $('#annotate').innerHTML = `<form id="annotation" class="stack">
+  <label>Clasificación<input list="categories" id="category" required maxlength="64" value="${esc(m?.Category || 'Por revisar')}" placeholder="Elige o escribe una categoría"></label>
+  <div class="actions presets">${['Por revisar', 'Sospechoso', 'Confirmado', 'Descartado', 'Contexto'].map((x) => `<button type="button">${x}</button>`).join('')}</div>
+  <datalist id="categories">${options([...new Set(['Por revisar', 'Sospechoso', 'Confirmado', 'Descartado', 'Contexto', ...Object.keys(c.Categories || {})])])}</datalist>
+  <label>Nota del evento<textarea id="eventNote" maxlength="2000" rows="2" placeholder="¿Por qué es relevante?">${esc(m?.Note)}</textarea></label>
+  <div class="actions"><button id="saveMark" class="primary">${icon('saved')}${m ? 'Actualizar marca' : 'Marcar relevante'}</button>${m ? '<button type="button" id="removeMark">Quitar marca</button>' : ''}</div></form>`
+  $$('.presets button').forEach(
+    (button) => (button.onclick = () => ($('#category').value = button.textContent)),
+  )
+  $('#annotation').onsubmit = (e) => {
+    e.preventDefault()
+    const Category = $('#category').value.trim(),
+      Note = $('#eventNote').value
+    if (!Category) {
+      $('.error').textContent = 'Escribe una categoría'
+      return
+    }
+    onMark(r, { Category, Note })
+  }
+  if (m) $('#removeMark').onclick = () => onMark(r, null)
   $$('[data-field]').forEach((b) => (b.onclick = () => filter(...pairs[b.dataset.field])))
 }
 function explore() {
   const turn = serial,
     signal = controller.signal
-  work.innerHTML = `<div class="title"><h1>Explorador</h1><small id="hits">Contando…</small><span class="spacer"></span><div class="segment"><button id="table" class="${!v.Raw ? 'active' : ''}">${icon('columns')}Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}">${icon('raw')}Raw</button></div><button id="columns">${icon('columns')}Columnas</button></div>
+  const marked = v.Filter.Marked
+  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits">Contando…</small><span class="spacer"></span><div class="segment"><button id="table" class="${!v.Raw ? 'active' : ''}">${icon('columns')}Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}">${icon('raw')}Raw</button></div><button id="columns">${icon('columns')}Columnas</button></div>
  <form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="Buscar IP, dominio o texto en el registro original…"><button type="button" id="filter">${icon('filter')}Filtros</button><button class="primary">Buscar</button></form>
- <div class="filters"></div><div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
+ <div class="filters"></div>${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label><small>Las marcas y notas pertenecen solo a este caso.</small></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
  <div class="events"><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" disabled>${icon('next')}</button></div></div>`
   chips()
+  if (marked)
+    $('#classFilter').onchange = (e) => {
+      v.Filter.Category = e.target.value
+      refresh()
+    }
   $('.search').onsubmit = (e) => {
     e.preventDefault()
     v.Filter.Text = $('.search input').value
@@ -565,19 +621,61 @@ function explore() {
   let page = [],
     after = [0],
     offset = [0]
+  async function onMark(r, details) {
+    const id = c.ID
+    const result = await api('mark', { Mark: { ID: r.ID, ...details } }, undefined, id)
+    if (c.ID !== id) return
+    Object.assign(c, result)
+    if (turn !== serial) {
+      sidebar()
+      return
+    }
+    r.Mark = details
+    if (modal.open) modal.close()
+    $('#markedCount').textContent = num(c.MarkCount)
+    if (marked) {
+      navigate('search')
+      return
+    }
+    const row = work.querySelector('[data-row="' + page.indexOf(r) + '"]')
+    if (row) {
+      row.classList.toggle('marked', !!details)
+      row.querySelector('.flag').outerHTML = flag(r)
+      bind(row)
+    }
+  }
+  function flag(r) {
+    const label = r.Mark ? 'Editar marca · ' + r.Mark.Category : 'Marcar como relevante'
+    return `<button type="button" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${!!r.Mark}" class="flag">${icon('saved')}</button>`
+  }
+  function bind(row) {
+    const r = page[row.dataset.row]
+    row.onclick = () => detail(r, onMark)
+    row.onkeydown = (e) => {
+      if (e.key === 'Enter' && e.target === row) row.click()
+    }
+    const button = row.querySelector('.flag')
+    button.onclick = async (e) => {
+      e.stopPropagation()
+      if (r.Mark) return detail(r, onMark)
+      button.disabled = true
+      try {
+        await onMark(r, { Category: 'Por revisar', Note: '' })
+      } finally {
+        button.disabled = false
+      }
+    }
+  }
   function render() {
     $('#raw').classList.toggle('active', v.Raw)
     $('#table').classList.toggle('active', !v.Raw)
     $('.scroll').innerHTML = page.length
-      ? `<table><thead><tr><th>#</th>${v.Raw ? '<th>Registro raw</th>' : v.Columns.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>${page.map((r, i) => `<tr tabindex="0" data-row="${i}"><td>${r.Fields.parse_warning ? '<span title="Revisar el formato original" class="tag bad">!</span> ' : ''}${r.ID}</td>${v.Raw ? `<td class="raw">${esc(r.Raw)}</td>` : v.Columns.map((k) => cell(k, Object.hasOwn(r.Fields, k) ? r.Fields[k] : null)).join('')}</tr>`).join('')}</tbody></table>`
-      : '<p class="empty">Ningún evento coincide con estos filtros.</p>'
+      ? `<table><thead><tr><th class="flagcell" aria-label="Marca">${icon('saved')}</th><th>#</th>${marked ? '<th>Clasificación</th><th>Nota</th>' : ''}${v.Raw ? '<th>Registro raw</th>' : v.Columns.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>${page.map((r, i) => `<tr tabindex="0" data-row="${i}" class="${r.Mark ? 'marked' : ''}"><td class="flagcell">${flag(r)}</td><td>${r.Fields.parse_warning ? '<span title="Revisar el formato original" class="tag bad">!</span> ' : ''}${r.ID}</td>${marked ? `<td><span class="tag">${esc(r.Mark.Category)}</span></td><td class="eventnote" title="${esc(r.Mark.Note)}">${esc(r.Mark.Note) || '—'}</td>` : ''}${v.Raw ? `<td class="raw">${esc(r.Raw)}</td>` : v.Columns.map((k) => cell(k, Object.hasOwn(r.Fields, k) ? r.Fields[k] : null)).join('')}</tr>`).join('')}</tbody></table>`
+      : marked && !c.MarkCount
+        ? '<p class="empty">Aún no hay eventos relevantes. Usa el marcador de una fila del Explorador o abre el evento para clasificarlo.</p>'
+        : '<p class="empty">Ningún evento coincide con estos filtros.</p>'
     $('.scroll').scrollTop = 0
-    $$('[data-row]').forEach((row) => {
-      row.onclick = () => detail(page[row.dataset.row])
-      row.onkeydown = (e) => {
-        if (e.key === 'Enter') row.click()
-      }
-    })
+    $$('[data-row]').forEach(bind)
   }
   async function load() {
     $('#prev').disabled = $('#next').disabled = true
@@ -669,14 +767,14 @@ detection:
     any of them
 }`,
 }
-function rules() {
+async function rules() {
   work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
  <div class="grid"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
  <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
  <p>Se examinan todos los eventos del caso. Sigma usa los campos extraídos y YARA el texto raw. Se admite un subconjunto de cada lenguaje.</p>
  <div class="actions"><button id="readRule">Cargar archivo</button><input id="ruleFile" type="file" hidden accept=".yml,.yaml,.yar,.yara,.txt"><button id="scan" class="primary">${icon('shield')}Ejecutar y guardar</button></div></article>
- <article class="panel stack"><h2>Reglas del caso</h2><p>Selecciona una regla para revisarla o volver a ejecutarla. Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="left" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span>${esc(r.Name)}</button>`).join('')}</article></div>`
+ <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount"></small></div><p>Elige una plantilla para revisarla y adaptarla antes de ejecutarla.</p><div id="library" class="stack"></div><h2>Reglas del caso</h2><p>Selecciona una regla para revisarla o volver a ejecutarla. Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="left" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span>${esc(r.Name)}</button>`).join('')}</article></div>`
   const code = $('#code'),
     name = $('#ruleName'),
     kind = $('#kind')
@@ -713,25 +811,64 @@ function rules() {
       $('#busy').hidden = true
     }
   }
+  const turn = serial
+  library ??= await api('library')
+  if (serial !== turn) return
+  $('#localCount').textContent = library.length + ' plantillas'
+  for (const r of library) {
+    const button = document.createElement('button')
+    button.className = 'template'
+    button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small>`
+    button.onclick = () => {
+      name.value = r.Name
+      kind.value = r.Kind
+      code.value = r.Source
+      code.focus()
+      code.setSelectionRange(0, 0)
+      code.scrollTop = 0
+    }
+    $('#library').append(button)
+  }
 }
 function ai() {
-  const endpoint = catalog.Endpoint || draft.endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
-  work.innerHTML = `<div class="title"><h1>Asistente IA</h1><small>Solo agregados</small></div><div class="filters"></div>
- <div class="grid"><article class="panel stack"><h2>Consulta sobre la selección</h2><p>El modelo recibe totales y frecuencias, que pueden incluir IP. Revisa la pregunta, el historial y los datos antes de enviarlos.</p>
- <label>Endpoint compatible con Chat Completions<input id="endpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''}></label>
- <div class="actions"><label class="spacer">Modelo<input id="model" placeholder="Nombre del modelo" value="${esc(draft.model || '')}"></label><label class="spacer">Clave de API (opcional)<input id="key" type="password" autocomplete="off"></label></div>
- <label>Pregunta<textarea id="question" placeholder="¿Qué acciones predominan? Crea un panel por IP de origen y puerto de destino."></textarea></label>
- <div class="row"><button id="preview" class="primary">Revisar envío ${icon('next')}</button><button id="forget">Borrar conversación</button></div>
- <small>Las claves y la conversación no se guardan en el caso. Los modelos locales deben exponer una API compatible.</small></article>
- <article class="panel stack"><h2>Conversación</h2><div class="stack" id="answers"></div></article></div>`
-  chips()
+  const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
+  $('#chat').innerHTML =
+    `<div class="row chat-head">${icon('bot')}<h2>Asistente IA</h2><span class="spacer"></span><button class="quiet" id="hideChat" title="Cerrar (Esc)" aria-label="Cerrar chat">${icon('close')}</button></div>
+  <div id="scope" class="break"></div>
+  <details class="connection" open><summary>Conexión al modelo</summary><div class="stack">
+  <label>Endpoint de Chat Completions<input id="endpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''}></label>
+  <label>Modelo<input id="model" placeholder="Nombre del modelo"></label>
+  <label>Clave de API (opcional)<input id="key" type="password" autocomplete="off"></label>
+  <small>La conversación y la clave se borran al cambiar de caso o recargar.</small></div></details>
+  <div id="answers" class="stack" role="log" aria-live="polite"></div>
+  <div class="compose stack">
+  <textarea id="question" aria-label="Pregunta" placeholder="Pregunta por los eventos o pide un panel…" rows="3"></textarea>
+  <div class="row"><button id="forget" class="quiet">Borrar chat</button><span class="spacer"></span><button id="preview" title="Ctrl + Intro" class="primary">Revisar envío ${icon('next')}</button></div></div>`
+  $('#hideChat').onclick = () => setChat(false)
+  $('#question').onkeydown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault()
+      $('#preview').click()
+    }
+  }
+  $('#endpoint').oninput = () => {
+    $('#key').value = ''
+  }
   if (catalog.Remote && !catalog.Endpoint) {
     $('#preview').disabled = true
     $('#answers').textContent = 'El administrador debe definir LOGANALYSIS_AI_ENDPOINT.'
     return
   }
   function answers() {
-    $('#answers').innerHTML = historyAI.length ? '' : '<p>Aún no se ha enviado ninguna consulta.</p>'
+    $('#answers').innerHTML = historyAI.length
+      ? ''
+      : '<div class="chat-info"><h3>Consulta la selección actual</h3><p>Antes de enviar verás la pregunta, el historial y los agregados, que pueden incluir IP. No se adjuntan registros raw ni notas.</p><button id="example">Crear un panel por destino y acción</button></div>'
+    if ($('#example'))
+      $('#example').onclick = () => {
+        $('#question').value =
+          'Crea un panel por IP de destino y acción. Resume qué observas y qué información falta.'
+        $('#question').focus()
+      }
     for (const turn of historyAI.slice().reverse()) {
       const box = document.createElement('div')
       box.className = 'stack'
@@ -740,7 +877,7 @@ function ai() {
         const { columns, filters, charts } = turn.view
         box.insertAdjacentHTML(
           'beforeend',
-          `<pre>${esc(JSON.stringify(turn.view, null, 2))}</pre><button>Aplicar vista propuesta</button>`,
+          `<details><summary>Vista propuesta</summary><pre>${esc(JSON.stringify(turn.view, null, 2))}</pre></details><button>Aplicar vista propuesta</button>`,
         )
         box.querySelector('button').onclick = () => {
           if (columns?.length) {
@@ -749,6 +886,7 @@ function ai() {
           }
           v.Filter.Equals = { ...v.Filter.Equals, ...filters }
           if (charts?.length) v.Charts = charts
+          if (overlay.matches) setChat(false)
           refresh(charts?.length ? 'board' : 'search')
         }
       }
@@ -761,13 +899,13 @@ function ai() {
     answers()
   }
   $('#preview').onclick = async () => {
-    draft = { model: $('#model').value, endpoint: $('#endpoint').value.trim() }
     const AI = {
-      ...draft,
+      model: $('#model').value,
+      endpoint: $('#endpoint').value.trim(),
       question: $('#question').value,
       history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
     }
-    const Query = { Filter: v.Filter }
+    const Query = { Filter: structuredClone(v.Filter) }
     let res
     try {
       res = await api('ai', { Query, AI }, loading('Preparando agregados locales…'))
@@ -793,11 +931,125 @@ function ai() {
             : 'Consumo no informado por el proveedor'
         historyAI.push({ question: AI.question, answer: result.answer, view: result.view, metrics })
         $('#question').value = ''
+        $('.connection').open = false
         answers()
+        $('#answers').scrollTop = 0
       } finally {
         $('#busy').hidden = true
       }
     }
   }
 }
+const narrow = matchMedia('(max-width: 900px)')
+const overlay = matchMedia('(max-width: 1190px)')
+function showMarks() {
+  if (!c) return chooseCase()
+  v.Filter = { Equals: {}, Marked: true }
+  refresh('search')
+}
+function chatContext() {
+  if (!$('#scope')) return
+  const f = v.Filter
+  const n = [f.Text, f.Source, f.Rule, f.From || f.To, f.Marked, ...Object.keys(f.Equals)].filter(
+    Boolean,
+  ).length
+  $('#scope').textContent =
+    c.Name + ' · ' + (n ? n + ' filtro' + (n === 1 ? '' : 's') + ' en uso' : num(c.Total) + ' eventos')
+}
+function syncPanels() {
+  const menu = document.body.classList.contains('menu-open')
+  const chat = !$('#chat').hidden
+  $('#toggleMenu').setAttribute('aria-expanded', menu)
+  $('#toggleChat').setAttribute('aria-expanded', chat)
+  $('#shade').hidden = !((menu && narrow.matches) || (chat && overlay.matches))
+  document.body.classList.toggle('chat-open', chat)
+}
+function setMenu(open) {
+  if (narrow.matches && open) $('#chat').hidden = true
+  document.body.classList.toggle('menu-open', open)
+  if (!narrow.matches) localStorage.setItem('menu', open ? 'open' : 'compact')
+  if (!open) $$('#rail details').forEach((el) => (el.open = true))
+  syncPanels()
+}
+function setChat(open) {
+  if (open && !c?.Total) return
+  if (open && narrow.matches) setMenu(false)
+  if (open && !$('#question')) ai()
+  $('#chat').hidden = !open
+  syncPanels()
+  if (open) {
+    chatContext()
+    if (!$('#model').value) $('#model').focus()
+    else $('#question').focus()
+  } else if (c) $('#toggleChat').focus()
+}
+function closePanels() {
+  if (!$('#chat').hidden) setChat(false)
+  else if (narrow.matches) {
+    setMenu(false)
+    $('#toggleMenu').focus()
+  }
+}
+$('#shade').onclick = closePanels
+$('#toggleChat').onclick = () => setChat($('#chat').hidden)
+$('#toggleMenu').onclick = () => setMenu(!document.body.classList.contains('menu-open'))
+const adapt = () => setMenu(!narrow.matches && localStorage.getItem('menu') !== 'compact')
+narrow.onchange = adapt
+overlay.onchange = syncPanels
+adapt()
+const settings = { compact: 'Filas compactas', noChart: 'Ocultar la gráfica en el explorador' }
+for (const k in settings) document.body.classList.toggle(k, localStorage.getItem(k) === '1')
+$('#settings').onclick = () => {
+  if (narrow.matches) setMenu(false)
+  dialog(
+    'Configurar vista',
+    `<p>Estas preferencias se guardan en este navegador.</p><div class="fields stack">${Object.entries(
+      settings,
+    )
+      .map(
+        ([k, label]) =>
+          `<label><input data-setting="${k}" type="checkbox" ${document.body.classList.contains(k) ? 'checked' : ''}>${label}</label>`,
+      )
+      .join('')}</div>
+ ${c?.Total ? '<h3>Personalizar este caso</h3><div class="actions"><button id="setColumns">Columnas visibles</button><button id="setCharts">Gráficos del panel</button></div>' : ''}`,
+  )
+  $$('[data-setting]').forEach(
+    (input) =>
+      (input.onchange = () => {
+        document.body.classList.toggle(input.dataset.setting, input.checked)
+        localStorage.setItem(input.dataset.setting, input.checked ? '1' : '0')
+      }),
+  )
+  if ($('#setColumns')) {
+    $('#setColumns').onclick = () => pick('Columns', 'Columnas visibles')
+    $('#setCharts').onclick = () => pick('Charts', 'Agrupar por campo')
+  }
+}
+$('#keys').onclick = () => {
+  if (narrow.matches) setMenu(false)
+  dialog(
+    'Atajos de teclado',
+    '<div class="detail"><kbd>Alt + B</kbd>Mostrar u ocultar el menú</div><div class="detail"><kbd>Alt + I</kbd>Abrir o cerrar el asistente</div><div class="detail"><kbd>Alt + G</kbd>Ver eventos relevantes</div><div class="detail"><kbd>Ctrl + Intro</kbd>Revisar la pregunta</div><div class="detail"><kbd>Esc</kbd>Cerrar el panel superpuesto o el chat</div>',
+  )
+}
+document.addEventListener('keydown', (e) => {
+  if (modal.open || !$('#busy').hidden || e.repeat) return
+  if (e.key === 'Escape') {
+    closePanels()
+    return
+  }
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+  const action = {
+    KeyI: () => $('#toggleChat').click(),
+    KeyB: () => $('#toggleMenu').click(),
+    KeyG: () => {
+      closePanels()
+      showMarks()
+    },
+  }[e.code]
+  if (action) {
+    e.preventDefault()
+    action()
+  }
+})
 start()

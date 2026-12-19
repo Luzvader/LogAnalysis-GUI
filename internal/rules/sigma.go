@@ -172,6 +172,14 @@ func sigmaCondition(expr sigma.SearchExpr, selections map[string]predicate) (pre
 	return combine(all, tests)
 }
 
+func lookup(name, raw string, fields map[string]string) (string, bool) {
+	if name == "raw" {
+		return raw, true
+	}
+	v, ok := fields[name]
+	return v, ok
+}
+
 func sigmaField(key string, value any) (predicate, error) {
 	if key == "|all" {
 		key = "raw|contains|all"
@@ -184,21 +192,41 @@ func sigmaField(key string, value any) (predicate, error) {
 	if all && len(list(value)) < 2 {
 		return nil, errors.New("all requiere al menos dos valores")
 	}
+	different := mod == "neq" || mod == "fieldref|neq"
+	if mod == "neq" {
+		mod = ""
+	}
 	var tests []predicate
 	for _, v := range list(value) {
+		if v == nil && (value != nil || different) {
+			return nil, errors.New("null requiere una selección independiente sin modificadores")
+		}
+		if mod == "fieldref" || mod == "fieldref|neq" {
+			ref, ok := v.(string)
+			if !ok || strings.TrimSpace(ref) == "" {
+				return nil, errors.New("fieldref requiere un nombre de campo")
+			}
+			tests = append(tests, func(raw string, fields map[string]string) bool {
+				left, hasLeft := lookup(name, raw, fields)
+				right, hasRight := lookup(ref, raw, fields)
+				return hasLeft && hasRight && strings.EqualFold(left, right) != different
+			})
+			continue
+		}
 		check, err := sigmaValue(mod, v)
 		if err != nil {
 			return nil, err
 		}
 		tests = append(tests, func(raw string, fields map[string]string) bool {
-			if name == "raw" {
-				return check(raw, true)
+			actual, exists := lookup(name, raw, fields)
+			if different {
+				return exists && !check(actual, true)
 			}
-			actual, exists := fields[name]
 			return check(actual, exists)
 		})
 	}
-	return combine(all, tests)
+	// A list with neq excludes every listed value.
+	return combine(all || different, tests)
 }
 
 func sigmaValue(mod string, value any) (func(string, bool) bool, error) {
@@ -253,7 +281,7 @@ func sigmaValue(mod string, value any) (func(string, bool) bool, error) {
 			return func(s string, exists bool) bool { return exists && strings.EqualFold(s, wanted) }, nil
 		}
 		fallthrough
-	case "contains", "startswith", "endswith":
+	case "contains", "startswith", "endswith", "cased", "contains|cased", "startswith|cased", "endswith|cased":
 		wanted = sigmaPattern(wanted, mod)
 	case "re", "re|i", "re|m", "re|s":
 		if mod != "re" {
@@ -271,7 +299,12 @@ func sigmaValue(mod string, value any) (func(string, bool) bool, error) {
 
 func sigmaPattern(text, mod string) string {
 	var b strings.Builder
-	b.WriteString("(?is)")
+	if mod == "cased" || strings.HasSuffix(mod, "|cased") {
+		b.WriteString("(?s)")
+		mod = strings.TrimSuffix(strings.TrimSuffix(mod, "cased"), "|")
+	} else {
+		b.WriteString("(?is)")
+	}
 	if mod == "" || mod == "startswith" {
 		b.WriteByte('^')
 	}

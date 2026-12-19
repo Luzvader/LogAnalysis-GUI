@@ -13,6 +13,8 @@ import (
 )
 
 type Filter struct {
+	Marked             bool
+	Category           string
 	Text, Source, Rule string
 	Equals             map[string]string
 	From, To           int64
@@ -24,6 +26,7 @@ type Query struct {
 	Charts []string
 }
 type Row struct {
+	Mark                *Mark `json:",omitempty"`
 	ID, Line            int64
 	Source, Member, Raw string
 	Fields              map[string]string
@@ -131,6 +134,10 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 		args = append(args, f.Rule)
 	}
 	args = append(args, q.After+1)
+	marked := f.Marked || f.Category != ""
+	if marked {
+		query += " AND EXISTS (SELECT 1 FROM marks WHERE id>=b.first AND id<b.first+b.n)"
+	}
 	if f.Source != "" {
 		query += " AND source=?"
 		args = append(args, f.Source)
@@ -171,6 +178,16 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 		if err = rows.Scan(dest...); err != nil {
 			return err
 		}
+		var marks map[int64]*Mark
+		if marked {
+			marks, err = blockMarks(ctx, tx, b, f.Category)
+			if err != nil {
+				return err
+			}
+			if len(marks) == 0 {
+				continue
+			}
+		}
 		d, e := loadCols(ctx, tx, b, keys)
 		if e != nil {
 			return e
@@ -178,6 +195,9 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 		selected := make([]int, 0, b.n)
 	row:
 		for i := 0; i < b.n; i++ {
+			if marked && marks[b.first+int64(i)] == nil {
+				continue
+			}
 			if b.first+int64(i) <= q.After || f.Rule != "" && (i >= len(mask) || mask[i] == 0) {
 				continue
 			}
@@ -218,13 +238,18 @@ func Search(ctx context.Context, db *sql.DB, q Query) (p Page, err error) {
 		if e != nil {
 			return e
 		}
+		marks, e := blockMarks(ctx, tx, b, "")
+		if e != nil {
+			return e
+		}
 		for _, i := range sel {
 			if len(p.Rows) >= 100 || size > 2<<20 {
 				p.More = true
 				return done
 			}
 			line, _ := strconv.ParseInt(d.get("line", i), 10, 64)
-			row := Row{b.first + int64(i), line, b.source, b.member, d.get("raw", i), d.event(i)}
+			id := b.first + int64(i)
+			row := Row{marks[id], id, line, b.source, b.member, d.get("raw", i), d.event(i)}
 			size += len(row.Raw)
 			for k, v := range row.Fields {
 				size += len(k) + len(v)

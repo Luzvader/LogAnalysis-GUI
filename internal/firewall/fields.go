@@ -186,6 +186,10 @@ func normalize(e *Event) {
 	}
 	set(f, "protocol", proto)
 	set(f, "bytes", first(idx, "bytes", "totalbytes", "networkbytes", "size", "length"))
+	if e.Vendor == "Netfilter" || e.Vendor == "Proxmox" {
+		// In UDP logs the second LEN describes the payload, the first is the IP packet.
+		set(f, "bytes", f["LEN"])
+	}
 	if f["bytes"] == "" {
 		tx, a := strconv.ParseUint(first(idx, "sentbyte", "sentbytes", "bytessent", "sent", "out", "bytesfromclient"), 10, 64)
 		rx, b := strconv.ParseUint(first(idx, "rcvdbyte", "rcvdbytes", "bytesreceived", "receivedbytes", "rcvd", "in", "bytesfromserver"), 10, 64)

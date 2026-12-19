@@ -1,0 +1,13 @@
+title: Denegaciones de red
+status: test
+description: Destaca bloqueos y rechazos para revisar la política aplicada.
+author: LogAnalysis
+logsource:
+    category: firewall
+detection:
+    blocked:
+        action: [deny, denied, drop, dropped, block, blocked, reject, rejected, discard]
+    condition: blocked
+falsepositives:
+    - Bloqueos previstos por la política de red.
+level: informational

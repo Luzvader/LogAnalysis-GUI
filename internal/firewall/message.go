@@ -5,9 +5,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
+	proxmox     = regexp.MustCompile(`^(\d+) (\d+) (\S+) (\d{1,2}/[A-Za-z]{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4}) (?:(?:policy )?([\w-]+): )?(?:IN|OUT)=`)
 	watchSys    = regexp.MustCompile("(?i)\\b(Allow|Deny|Drop|Reject) +(\\S+) +(\\S+(?: +-\\S+)?) +(?:(\\d+) +)?(tcp|udp|icmp6?|esp|gre|ah) +(?:\\d+ +\\d+ +)?([.0-9a-f:]+) +([.0-9a-f:]+)(?: +(\\d+) +(\\d+))?")
 	watchClock  = regexp.MustCompile("\\(([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.Z+-]+)\\)")
 	asaID       = regexp.MustCompile("%(?:ASA|FTD)-(?:[a-zA-Z]+-)?([0-9])-([0-9]+):")
@@ -80,6 +82,17 @@ func message(e *Event) error {
 		f["action"] = strings.TrimSuffix(action, ":")
 		if m := flow.FindStringSubmatch(raw); m != nil {
 			return columns(f, strings.Fields("src_ip src_port dst_ip dst_port"), m[1:])
+		}
+	case strings.Contains(raw, " SRC=") && strings.Contains(raw, " DST=") && strings.Contains(raw, " PROTO="):
+		if m := proxmox.FindStringSubmatch(raw); m != nil {
+			e.Vendor = "Proxmox"
+			f["vmid"], f["log_level"], f["chain"] = m[1], m[2], m[3]
+			if ts, err := time.Parse("2/Jan/2006:15:04:05 -0700", m[4]); err == nil {
+				f["timestamp"] = ts.Format(time.RFC3339)
+			}
+			set(f, "action", m[5])
+		} else if strings.Contains(raw, " kernel: ") && (strings.Contains(raw, " IN=") || strings.Contains(raw, " OUT=")) {
+			e.Vendor = "Netfilter"
 		}
 	default:
 		if ok, err := positional(e); ok || err != nil {

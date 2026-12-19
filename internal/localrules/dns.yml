@@ -1,0 +1,19 @@
+title: DNS fuera de redes privadas
+status: test
+description: Revisa tráfico permitido desde direcciones privadas hacia puertos de resolución DNS externos.
+author: LogAnalysis
+logsource:
+    category: firewall
+detection:
+    allowed:
+        action: [accept, accepted, allow, allowed, permit, permitted, pass]
+        protocol: [tcp, udp]
+        dst_port: [53, 853]
+        src_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 'fc00::/7']
+        dst_ip|cidr: [0.0.0.0/0, '::/0']
+    excluded:
+        dst_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16, 'fc00::/7', 'fe80::/10', '::1/128']
+    condition: allowed and not excluded
+falsepositives:
+    - Resolutores públicos aprobados y reenviadores corporativos.
+level: low

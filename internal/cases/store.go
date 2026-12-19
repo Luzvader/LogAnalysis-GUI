@@ -18,6 +18,7 @@ import (
 )
 
 type Case struct {
+	MarkSummary
 	ID        string
 	Name      string
 	Created   time.Time
@@ -57,6 +58,11 @@ func (s Store) Open(id string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", filepath.ToSlash(p)+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-16384)")
 	if err == nil {
 		db.SetMaxOpenConns(3)
+		// Also upgrades local cases created before event marks were introduced.
+		if _, err = db.Exec(markSchema); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return db, err
 }
@@ -87,7 +93,7 @@ func (s Store) Create(ctx context.Context, name string, view View, load func(str
  CREATE TABLE cols(block INTEGER,k TEXT,data BLOB,PRIMARY KEY(block,k)) WITHOUT ROWID;
  CREATE TABLE matches(rule TEXT,block INTEGER,mask BLOB,PRIMARY KEY(rule,block)) WITHOUT ROWID;
  CREATE TABLE runs(rule TEXT PRIMARY KEY, upto INTEGER,count INTEGER);
- `)
+ `+markSchema)
 	if err != nil {
 		return "", err
 	}
@@ -125,6 +131,9 @@ func Info(ctx context.Context, db *sql.DB, id string) (c Case, err error) {
 		return
 	}
 	if err = json.Unmarshal(data, &c.View); err != nil {
+		return
+	}
+	if c.MarkSummary, err = markSummary(ctx, tx); err != nil {
 		return
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT * FROM sources ORDER BY rowid")

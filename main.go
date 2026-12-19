@@ -21,6 +21,7 @@ import (
 
 	"github.com/Luzvader/LogAnalysis-GUI/internal/assistant"
 	"github.com/Luzvader/LogAnalysis-GUI/internal/cases"
+	"github.com/Luzvader/LogAnalysis-GUI/internal/localrules"
 	"github.com/Luzvader/LogAnalysis-GUI/internal/rules"
 )
 
@@ -81,6 +82,7 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		Name  string
 		View  cases.View
 		Rule  cases.Rule
+		Mark  cases.Mark
 		Query cases.Query
 		AI    assistant.Request
 	}
@@ -91,6 +93,8 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		}
 	}
 	switch op {
+	case "library":
+		return localrules.List(), nil
 	case "list":
 		list, err := a.store.List(ctx)
 		return map[string]any{"Cases": list, "Endpoint": os.Getenv("LOGANALYSIS_AI_ENDPOINT"), "Remote": a.remote}, err
@@ -110,6 +114,8 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		return cases.Info(ctx, db, id)
 	case "save":
 		return true, cases.Save(ctx, db, in.View)
+	case "mark":
+		return cases.SetMark(ctx, db, in.Mark)
 	case "add":
 		return cases.Add(ctx, filepath.Join(a.store.Root, id), db, r.URL.Query().Get("name"), r.Body, "")
 	case "search":
