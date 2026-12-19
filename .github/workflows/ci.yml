@@ -1,0 +1,126 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      with_uci:
+        description: Incluir la muestra pública Internet Firewall Data de UCI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  verify:
+    if: github.event.deleted != true
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go mod download
+      - run: go mod verify
+      - run: go vet ./...
+      - name: Descargar UCI y comprobar su SHA-256
+        if: runner.os == 'Linux' && inputs.with_uci
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 'https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip' -o uci.zip
+          echo '9865aa2f47a269b4d76c48ea33f30c3a050da855b9ab7a5d218fe560eff9470a  uci.zip' | sha256sum --check
+          echo "LOGANALYSIS_UCI=$RUNNER_TEMP/uci.zip" >> "$GITHUB_ENV"
+      - run: go test -count=1 -shuffle=on -cover ./...
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os == 'Linux'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Probar el navegador con datos sintéticos
+        if: runner.os == 'Linux'
+        run: |
+          node --check web/app.js
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          go build -o "$RUNNER_TEMP/LogAnalysis" .
+          BROWSER_PATH="$(command -v google-chrome)" node tests/ui.cjs "$RUNNER_TEMP/LogAnalysis"
+
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-amd64, linux-amd64, linux-arm64, darwin-amd64, darwin-arm64]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Empaquetar y comprobar el ZIP
+        run: |
+          go run ./cmd/package -os "${TARGET%-*}" -arch "${TARGET#*-}"
+          cd dist
+          unzip -t "LogAnalysis-$TARGET.zip"
+          sha256sum "LogAnalysis-$TARGET.zip" > "LogAnalysis-$TARGET.zip.sha256"
+      - name: Probar el RTK incluido en Linux
+        if: matrix.target == 'linux-amd64'
+        run: |
+          unzip -q "dist/LogAnalysis-$TARGET.zip" -d "$RUNNER_TEMP/portable"
+          go test -c -o "$RUNNER_TEMP/portable/assistant.test" ./internal/assistant
+          TEST_RTK=1 "$RUNNER_TEMP/portable/assistant.test" -test.v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LogAnalysis-${{ matrix.target }}
+          path: |
+            dist/LogAnalysis-${{ matrix.target }}.zip
+            dist/LogAnalysis-${{ matrix.target }}.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: LogAnalysis-*
+          merge-multiple: true
+      - name: Comprobar los cinco paquetes
+        run: |
+          for target in windows-amd64 linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            sha256sum "LogAnalysis-$target.zip" | cmp - "LogAnalysis-$target.zip.sha256"
+          done
+          sha256sum LogAnalysis-*.zip > SHA256SUMS.txt
+      - name: Crear la publicación de la etiqueta existente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes LogAnalysis-*.zip SHA256SUMS.txt
