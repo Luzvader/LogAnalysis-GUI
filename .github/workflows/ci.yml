@@ -83,6 +83,8 @@ jobs:
           go run ./cmd/package -os "${TARGET%-*}" -arch "${TARGET#*-}"
           cd dist
           unzip -t "LogAnalysis-$TARGET.zip"
+          unzip -p "LogAnalysis-$TARGET.zip" CTFs/README.md | cmp - ../CTFs/README.md
+          unzip -p "LogAnalysis-$TARGET.zip" docs/INSTALACION.md | cmp - ../docs/INSTALACION.md
           sha256sum "LogAnalysis-$TARGET.zip" > "LogAnalysis-$TARGET.zip.sha256"
       - name: Probar el RTK incluido en Linux
         if: matrix.target == 'linux-amd64'

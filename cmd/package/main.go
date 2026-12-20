@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"net/http"
@@ -93,6 +94,9 @@ func build(goos, arch string) error {
 	if err != nil {
 		return err
 	}
+	if err := addPackageFiles(".", files); err != nil {
+		return err
+	}
 
 	temp := filepath.Join(dir, "package.zip")
 	defer os.Remove(temp)
@@ -115,6 +119,48 @@ func build(goos, arch string) error {
 	}
 	fmt.Printf("%x  %s\n", digest.Sum(nil), dest)
 	return nil
+}
+
+func addPackageFiles(root string, files map[string][]byte) error {
+	const guide = "docs/INSTALACION.md"
+	docs, err := os.Lstat(filepath.Join(root, "docs"))
+	if err != nil {
+		return err
+	}
+	if !docs.IsDir() {
+		return errors.New("docs debe ser un directorio")
+	}
+	guidePath := filepath.Join(root, filepath.FromSlash(guide))
+	info, err := os.Lstat(guidePath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("docs/INSTALACION.md debe ser un archivo regular")
+	}
+	files[guide], err = os.ReadFile(guidePath)
+	if err != nil {
+		return err
+	}
+
+	ctfs := filepath.Join(root, "CTFs")
+	return filepath.WalkDir(ctfs, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == ctfs && !entry.IsDir() {
+			return errors.New("CTFs debe ser un directorio")
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		name, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(name)], err = os.ReadFile(path)
+		return err
+	})
 }
 
 func licenses(env []string) ([]byte, error) {
@@ -209,8 +255,10 @@ func writeZIP(out io.Writer, files map[string][]byte) error {
 	z := zip.NewWriter(out)
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		h := zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)}
-		h.SetMode(0755)
-		if strings.HasPrefix(name, "LICENSE") {
+		switch name {
+		case "LogAnalysis", "LogAnalysis.exe", "rtk", "rtk.exe":
+			h.SetMode(0755)
+		default:
 			h.SetMode(0644)
 		}
 		w, err := z.CreateHeader(&h)
