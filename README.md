@@ -15,6 +15,7 @@
   <a href="#inicio-rápido">Inicio rápido</a> ·
   <a href="docs/INSTALACION.md">Instalación</a> ·
   <a href="internal/firewall/README.md">Formatos</a> ·
+  <a href="CTFs/">CTFs</a> ·
   <a href="#documentación">Documentación</a>
 </p>
 
