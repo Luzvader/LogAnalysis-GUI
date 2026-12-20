@@ -405,6 +405,7 @@ function navigate(next, persist = false) {
   if (!c.Total && ['search', 'board', 'ai', 'rules'].includes(next)) {
     work.innerHTML = `<div class="intake stack"><h1>Añade la primera fuente</h1><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · GZip</small></button><p>El archivo original se conserva junto a su hash SHA-256.</p></div>`
     $('#drop').onclick = () => $('#input').click()
+    if (next === 'search') mountQuickFilters($('.intake'))
     return
   }
   ;({ search: explore, board: dashboard, sources, notes, rules })[next]()
@@ -754,6 +755,90 @@ function detail(r, onMark) {
   if (m) $('#removeMark').onclick = () => onMark(r, null)
   $$('[data-field]').forEach((b) => (b.onclick = () => filter(...pairs[b.dataset.field])))
 }
+function mountQuickFilters(after) {
+  if (!catalog.QuickFilters) return
+  const id = c.ID, signal = controller.signal
+  const panel = document.createElement('section')
+  panel.className = 'panel stack'
+  panel.hidden = true
+  after.after(panel)
+  const active = () => panel.isConnected && !signal.aborted
+  let timer, state, revision = 0, pending = false
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+  const schedule = () => {
+    if (active() && !pending && (!state || state.Scope)) timer = setTimeout(poll, state?.Phase === 'running' ? 600 : 2500)
+  }
+  async function poll() {
+    const requested = revision
+    try {
+      const next = await api('quick-filters', {}, signal, id)
+      if (active() && !pending && requested === revision) render(next)
+    } catch (e) {
+      if (active() && requested === revision && !pending) error(e)
+    } finally {
+      clearTimeout(timer)
+      schedule()
+    }
+  }
+  async function change(op, payload, button) {
+    if (!active() || pending) return
+    clearTimeout(timer)
+    pending = true
+    revision++
+    button.disabled = true
+    try {
+      const next = await api('quick-filters-' + op, { Quick: { Scope: state.Scope, ...payload } }, undefined, id)
+      if (!active()) return
+      if (op === 'apply') {
+        const Equals = { ...v.Filter.Equals, ...next.Filters }
+        if (Object.keys(Equals).length > 64) throw Error('Quita algún filtro antes de aplicar esta propuesta.')
+        v.Filter.Equals = Equals
+        navigate('search')
+      } else {
+        if (op === 'consent' && payload.Consent && button.isConnected && modal.contains(button)) modal.close()
+        render(next)
+      }
+    } finally {
+      pending = false
+      button.disabled = false
+      clearTimeout(timer)
+      schedule()
+    }
+  }
+  function render(next) {
+    if (JSON.stringify(state) === JSON.stringify(next)) return
+    state = next
+    panel.hidden = !state.Scope
+    if (!state.Scope) {
+      panel.replaceChildren()
+      return
+    }
+    const suggestions = state.Suggestions || []
+    const status = {
+      running: 'Análisis IA en progreso',
+      failed: 'Análisis IA interrumpido. ' + (state.Error || ''),
+      ready: suggestions.length ? 'Aplica una propuesta a esta vista.' : 'No hay propuestas con coincidencias verificadas.',
+      idle: 'El análisis comenzará al añadir eventos al caso.',
+    }[state.Phase] || 'Puedes activar el análisis automático para este caso.'
+    const coverage = state.Partitions ? ` · ${num(state.Processed)} de ${num(state.Total)} eventos procesados · ${num(state.Sent)} de ${num(state.Partitions)} particiones respondidas` : ''
+    panel.innerHTML = `<div class="row"><h2>Filtros rápidos de IA</h2><span class="spacer"></span>${state.Consent ? '<button data-qf="off" class="quiet">Desactivar análisis automático</button>' : '<button data-qf="on">Activar análisis automático</button>'}</div><small role="status">${esc(status + coverage)}</small>${state.Phase === 'failed' ? '<div><button data-qf="retry">Reintentar análisis</button></div>' : ''}${suggestions.length ? '<div class="actions">' + suggestions.map(({Filters, Count}, i) => `<button data-qf-index="${i}" title="Coincidencias en todo el caso">${Object.entries(Filters).map(([field, value]) => esc(field + ' = ' + value)).join(' · ')} <small>(${num(Count)})</small></button>`).join('') + '</div>' : ''}`
+    const on = panel.querySelector('[data-qf="on"]')
+    if (on) on.onclick = () => {
+      const scope = state.Scope
+      dialog('Autorizar análisis automático', `<p>El modelo <strong>${esc(state.Model)}</strong> en <strong class="break">${esc(state.Endpoint)}</strong> recibirá recuentos por particiones de acción, protocolo y puerto de destino de todo el índice de este caso. Se incluyen las fuentes actuales y las que añadas mientras esté activo.</p><p>El envío contiene exclusivamente esos agregados y los totales de cobertura. Puedes desactivarlo en el Explorador para cancelar el análisis y detener futuros envíos. La autorización caduca al reiniciar el servidor o cambiar de configuración de IA.</p><div class="actions"><button class="primary" id="qf-confirm">Autorizar envíos automáticos</button></div>`)
+      $('#qf-confirm').onclick = (e) => change('consent', { Scope: scope, Consent: true }, e.currentTarget)
+    }
+    const off = panel.querySelector('[data-qf="off"]')
+    if (off) off.onclick = (e) => change('consent', { Consent: false }, e.currentTarget)
+    const retry = panel.querySelector('[data-qf="retry"]')
+    if (retry) retry.onclick = (e) => change('retry', {}, e.currentTarget)
+    for (const button of panel.querySelectorAll('[data-qf-index]')) {
+      const { Scope, Version, Result } = state
+      button.onclick = () => change('apply', { Scope, Version, Result, Index: Number(button.dataset.qfIndex) }, button)
+    }
+  }
+  poll()
+}
 function explore() {
   const turn = serial,
     signal = controller.signal
@@ -770,6 +855,7 @@ function explore() {
       refresh('search')
     }
   $('#explain').onclick = () => explainSelection()
+  if (!marked) mountQuickFilters($('.filters'))
   if (marked)
     $('#classFilter').onchange = (e) => {
       v.Filter.Category = e.target.value
