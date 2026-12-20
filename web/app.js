@@ -793,7 +793,7 @@ function mountQuickFilters(after) {
         const Equals = { ...v.Filter.Equals, ...next.Filters }
         if (Object.keys(Equals).length > 64) throw Error('Quita algún filtro antes de aplicar esta propuesta.')
         v.Filter.Equals = Equals
-        navigate('search')
+        refresh('search')
       } else {
         if (op === 'consent' && payload.Consent && button.isConnected && modal.contains(button)) modal.close()
         render(next)
