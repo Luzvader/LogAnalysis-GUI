@@ -372,7 +372,37 @@ func TestStaleRules(t *testing.T) {
 	if _, err = Search(ctx, db, Query{Filter: f}); err == nil {
 		t.Fatal("incomplete rule results")
 	}
+	change := ViewChange{Filter: &c.View.Filter, Raw: &valueChange[bool]{After: true}}
+	saved, err := SaveViewChange(ctx, db, change)
+	if err != nil || !saved.Raw || saved.Filter.Rule != "" {
+		t.Fatal(saved, err)
+	}
 	matchCount(t, db, rule, 2)
+}
+
+func TestViewChangePreservesOtherFields(t *testing.T) {
+	_, _, db := testCase(t)
+	ctx := t.Context()
+	before := View{Notes: "nota posterior a la revisión", Charts: []string{"action"}}
+	if err := Save(ctx, db, before); err != nil {
+		t.Fatal(err)
+	}
+	change := ViewChange{
+		Filter:  &Filter{Text: "selección local sin guardar", Equals: map[string]string{}},
+		Columns: &valueChange[[]string]{After: []string{"vendor"}},
+	}
+	if _, err := SaveViewChange(ctx, db, change); err == nil {
+		t.Fatal("unsaved selection accepted")
+	}
+	change.Filter.Text = ""
+	saved, err := SaveViewChange(ctx, db, change)
+	if err != nil || saved.Notes != before.Notes || !slices.Equal(saved.Charts, before.Charts) ||
+		!slices.Equal(saved.Columns, change.Columns.After) {
+		t.Fatal(saved, err)
+	}
+	if _, err := SaveViewChange(ctx, db, change); err == nil {
+		t.Fatal("stale columns accepted")
+	}
 }
 
 func TestLabClocks(t *testing.T) {

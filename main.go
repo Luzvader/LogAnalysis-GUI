@@ -81,6 +81,7 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 	var in struct {
 		Name       string
 		View       cases.View
+		ViewChange *cases.ViewChange
 		Rule       cases.Rule
 		WithAuthor bool
 		Mark       cases.Mark
@@ -116,6 +117,9 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 	case "members":
 		return cases.SourceMembers(ctx, db, in.Query.Filter.Source)
 	case "save":
+		if in.ViewChange != nil {
+			return cases.SaveViewChange(ctx, db, *in.ViewChange)
+		}
 		return true, cases.Save(ctx, db, in.View)
 	case "mark":
 		return cases.SetMark(ctx, db, in.Mark)

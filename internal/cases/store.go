@@ -179,16 +179,24 @@ func Info(ctx context.Context, db *sql.DB, id string) (c Case, err error) {
 }
 
 func Save(ctx context.Context, db *sql.DB, v View) error {
-	if len(v.Columns) > maxFields || len(v.Charts) > 12 || len(v.Filter.Equals) > 64 || v.Filter.From < -62135596800 || v.Filter.To < -62135596800 || v.Filter.From > 253402300799 || v.Filter.To > 253402300799 {
-		return errors.New("vista fuera de los límites permitidos")
-	}
-	data, err := json.Marshal(v)
+	data, err := encodeView(v)
 	if err != nil {
 		return err
 	}
-	if len(data) > 2<<20 {
-		return fmt.Errorf("vista demasiado grande")
-	}
 	_, err = db.ExecContext(ctx, "UPDATE info SET view=?", data)
 	return err
+}
+
+func encodeView(v View) ([]byte, error) {
+	if len(v.Columns) > maxFields || len(v.Charts) > 12 || len(v.Filter.Equals) > 64 || v.Filter.From < -62135596800 || v.Filter.To < -62135596800 || v.Filter.From > 253402300799 || v.Filter.To > 253402300799 {
+		return nil, errors.New("vista fuera de los límites permitidos")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 2<<20 {
+		return nil, fmt.Errorf("vista demasiado grande")
+	}
+	return data, nil
 }
