@@ -256,7 +256,16 @@ async function run() {
     await p.selectOption('#ruleOrigin', { label: 'signature-base' })
     await click('#library .template:has-text("Stratum")')
     await wait('#credit:has-text("Florian Roth")')
-    assert.equal(await p.evaluate(() => document.querySelector('#workspace').scrollWidth <= document.querySelector('#workspace').clientWidth), true)
+    for (const width of [390, 320]) {
+      await p.setViewportSize({ width, height: 844 })
+      const overflowing = await p.evaluate(() =>
+        ['header', '#workspace'].filter((selector) => {
+          const element = document.querySelector(selector)
+          return element.scrollWidth > element.clientWidth
+        }),
+      )
+      assert.deepEqual(overflowing, [], 'Vista de Detecciones a ' + width + ' px')
+    }
     await p.setViewportSize({ width: 1440, height: 900 })
     await click('#home')
     await click('#create')

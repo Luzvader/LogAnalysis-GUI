@@ -246,7 +246,7 @@ function navigate(next) {
   sidebar()
   work.scrollTop = 0
   if (!c.Total && ['search', 'board', 'ai', 'rules'].includes(next)) {
-    work.innerHTML = `<div class="empty"><h1>Añade la primera fuente</h1><p>El archivo original se conserva junto a su hash SHA-256.</p><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · GZip</small></button></div>`
+    work.innerHTML = `<div class="intake stack"><h1>Añade la primera fuente</h1><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · GZip</small></button><p>El archivo original se conserva junto a su hash SHA-256.</p></div>`
     $('#drop').onclick = () => $('#input').click()
     return
   }
@@ -255,39 +255,10 @@ function navigate(next) {
 }
 function welcome() {
   sidebar()
-  work.innerHTML = `<div class="welcome"><div class="stack"><div class="eyebrow">LOGANALYSIS &nbsp; / &nbsp; FIREWALL</div><h1>Investiga tus<br>registros de red.</h1><p>Abre un caso, reúne las fuentes y explora los eventos desde una misma vista.</p><div class="actions"><button id="create" class="primary">${icon('plus')}Nuevo caso</button><button id="load">${icon('download')}Importar caso</button></div><button class="quiet" id="demo">Explorar registros de ejemplo ${icon('next')}</button></div><canvas width="920" height="760" aria-hidden="true"></canvas></div>`
+  work.innerHTML = `<section class="intake stack"><h1>Casos de investigación</h1><p>Crea un caso para reunir tus registros o abre una copia ZIP de LogAnalysis.</p><div class="actions"><button id="create" class="primary">${icon('plus')}Nuevo caso</button><button id="load">${icon('download')}Importar caso</button></div><button class="case-example" id="demo">${icon('search')}<span>Explorar registros de ejemplo<small>Datos sintéticos de firewall</small></span>${icon('next')}</button></section>`
   $('#create').onclick = create
   $('#load').onclick = () => $('#restore').click()
   $('#demo').onclick = demo
-  const g = $('canvas').getContext('2d')
-  for (let j = 0; j < 68; j++) {
-    g.beginPath()
-    for (let i = 0; i < 241; i++) {
-      const x = i / 240,
-        y = j / 68,
-        peak = (a, b, w) => Math.exp(-((x - a) ** 2 + (y - b) ** 2) / w)
-      const z =
-        peak(0.49, 0.43, 0.042) * 285 +
-        peak(0.24, 0.3, 0.011) * 112 +
-        peak(0.76, 0.52, 0.014) * 180 +
-        peak(0.41, 0.78, 0.01) * 82
-      g.lineTo(
-        30 + 720 * x + 140 * y,
-        233 +
-          405 * y -
-          55 * x -
-          z *
-            (1 +
-              0.11 * Math.cos(32 * x + 4 * y) +
-              0.06 * Math.sin(74 * x + 9 * y) +
-              0.02 * Math.cos(167 * x)),
-      )
-    }
-    g.strokeStyle = j % 11 === 0 ? '#e1fff2' : j < 28 ? '#af90fa' : '#83f5c2'
-    g.globalAlpha = 0.54 + 0.39 * Math.sin((Math.PI * j) / 68)
-    g.lineWidth = j % 11 === 0 ? 2.2 : 1.55
-    g.stroke()
-  }
 }
 async function chooseCase() {
   await loadList()
@@ -593,7 +564,7 @@ function detail(r, onMark) {
   const pairs = Object.entries(r.Fields)
   dialog(
     'Evento #' + num(r.ID),
-    `<p class="break">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}</p><section id="annotate" class="stack"></section><h3>Raw</h3><pre>${esc(r.Raw)}</pre><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
+    `<p class="break event-origin">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}</p><section class="event-original stack"><h3>Registro original</h3><pre>${esc(r.Raw)}</pre></section><section id="annotate" class="stack"></section><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
     'drawer',
   )
   const m = r.Mark
@@ -623,10 +594,10 @@ function explore() {
   const turn = serial,
     signal = controller.signal
   const marked = v.Filter.Marked
-  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits">Contando…</small><span class="spacer"></span><div class="segment"><button id="table" class="${!v.Raw ? 'active' : ''}">${icon('columns')}Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}">${icon('raw')}Raw</button></div><button id="columns">${icon('columns')}Columnas</button></div>
- <form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="Buscar IP, dominio o texto en el registro original…"><button type="button" id="filter">${icon('filter')}Filtros</button><button class="primary">Buscar</button></form>
- <div class="filters"></div>${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label><small>Las marcas y notas pertenecen solo a este caso.</small></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
- <div class="events"><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" disabled>${icon('next')}</button></div></div>`
+  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small></div>
+ <div class="query-tools"><form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="IP, dominio o texto"><button class="primary">Buscar</button></form><button type="button" id="filter">${icon('filter')}Filtros</button></div>
+ <div class="filters"></div>${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
+ <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
   chips()
   if (marked)
     $('#classFilter').onchange = (e) => {
@@ -701,6 +672,8 @@ function explore() {
   function render() {
     $('#raw').classList.toggle('active', v.Raw)
     $('#table').classList.toggle('active', !v.Raw)
+    $('#raw').setAttribute('aria-pressed', !!v.Raw)
+    $('#table').setAttribute('aria-pressed', !v.Raw)
     $('.scroll').innerHTML = page.length
       ? `<table><thead><tr><th class="flagcell" aria-label="Marca">${icon('saved')}</th><th>#</th>${marked ? '<th>Clasificación</th><th>Nota</th>' : ''}${v.Raw ? '<th>Registro raw</th>' : v.Columns.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>${page.map((r, i) => `<tr tabindex="0" data-row="${i}" class="${r.Mark ? 'marked' : ''}"><td class="flagcell">${flag(r)}</td><td>${r.Fields.parse_warning ? '<span title="Revisar el formato original" class="tag bad">!</span> ' : ''}${r.ID}</td>${marked ? `<td><span class="tag">${esc(r.Mark.Category)}</span></td><td class="eventnote" title="${esc(r.Mark.Note)}">${esc(r.Mark.Note) || '—'}</td>` : ''}${v.Raw ? `<td class="raw">${esc(r.Raw)}</td>` : v.Columns.map((k) => cell(k, Object.hasOwn(r.Fields, k) ? r.Fields[k] : null)).join('')}</tr>`).join('')}</tbody></table>`
       : marked && !c.MarkCount
@@ -738,7 +711,7 @@ function explore() {
 }
 async function dashboard() {
   const turn = serial
-  work.innerHTML = `<div class="title"><h1>Paneles</h1><small id="hits">Calculando…</small><span class="spacer"></span><button id="charts">${icon('chart')}Elegir gráficos</button></div><div class="filters"></div><div id="timeline" class="chart panel"></div><div class="grid"></div>`
+  work.innerHTML = `<div class="title"><h1>Paneles</h1><small id="hits" role="status">Calculando…</small><span class="spacer"></span><button id="charts">${icon('chart')}Elegir gráficos</button></div><div class="filters"></div><div id="timeline" class="chart panel"></div><div class="grid rank-grid"></div>`
   chips()
   $('#charts').onclick = () => pick('Charts', 'Agrupar por campo')
   const s = await api('summary', { Query: { Filter: v.Filter, Charts: v.Charts } }, controller.signal)
@@ -748,7 +721,7 @@ async function dashboard() {
     const data = Object.entries(s.Counts[k] || {}).sort((a, b) => b[1] - a[1])
     const panel = document.createElement('article')
     panel.className = 'panel'
-    panel.innerHTML = `<div class="row"><h3 class="break">${esc(k)}</h3><div class="spacer"></div><small>Top 12</small></div><br>${data.length ? '' : s.Limited[k] ? '<p>Demasiados valores o textos largos. Acota los filtros.</p>' : '<p>Sin valores.</p>'}`
+    panel.innerHTML = `<div class="rank-heading row"><h3 class="break">${esc(k)}</h3><div class="spacer"></div><small>Hasta 12 valores</small></div>${data.length ? '' : s.Limited[k] ? '<p>Demasiados valores o textos largos. Acota los filtros.</p>' : '<p>Sin valores.</p>'}`
     data.forEach(([val, n]) => {
       const b = document.createElement('button')
       b.className = 'rank'
@@ -808,7 +781,7 @@ function missingFields(r) {
 }
 async function rules() {
   work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
- <div class="grid"><article class="panel stack"><h2>Editor de reglas</h2>
+ <div class="grid rule-layout"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
  <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
  <p>Se examinan todos los eventos del caso. Sigma usa los campos extraídos y YARA el texto raw. Se admite un subconjunto de cada lenguaje.</p>
