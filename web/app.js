@@ -64,6 +64,7 @@ let catalog = {},
   opening = 0,
   markRevision = 0,
   historyAI = [],
+  aiCredential,
   lastSelection,
   library,
   lastSave = Promise.resolve()
@@ -119,7 +120,7 @@ async function api(op, obj = {}, signal, id = c?.ID) {
 }
 function dialog(title, html, style = '') {
   modal.className = style
-  modal.innerHTML = `<div class="row top"><h2>${esc(title)}</h2><div class="spacer"></div><button id="close" class="quiet" aria-label="Cerrar">${icon('close')}</button></div><div class="stack">${html}<p class="error" role="alert"></p></div>`
+  modal.innerHTML = `<div class="row top"><h2 id="dialogTitle">${esc(title)}</h2><div class="spacer"></div><button id="close" class="quiet" aria-label="Cerrar">${icon('close')}</button></div><div class="stack">${html}<p class="error" role="alert"></p></div>`
   $('#close').onclick = () => modal.close()
   if (!modal.open) modal.showModal()
 }
@@ -1066,8 +1067,9 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
       }).join('') : `<p>${summary.Limited[field] ? 'Distribución omitida. Demasiados valores o textos largos.' : 'Sin valores.'}</p>`
     }</article>`
   }).join('')
-  const endpoint = $('#endpoint')?.value || catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
-  const canSend = !catalog.Remote || catalog.Endpoint
+  const defaults = aiDefaults()
+  const endpoint = $('#endpoint')?.value.trim() || defaults.endpoint
+  const canSend = !aiBlocked()
   dialog('Explicar selección', `<section id="explainMetrics" class="stack" aria-labelledby="localMetrics">
     <h3 id="localMetrics">Datos calculados localmente</h3>
     <div class="actions explain-counts"><span>Total <strong id="explainTotal">${num(summary.Total)}</strong></span><span>Sin fecha <strong id="explainUndated">${num(summary.Undated)}</strong></span></div>
@@ -1077,11 +1079,11 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
   <details class="panel explain-ai" ${canSend ? '' : 'open'}><summary>Interpretación opcional con IA</summary>
     ${canSend ? `<form id="explanationForm" class="stack">
       <label>Endpoint de Chat Completions<input id="explainEndpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''} required></label>
-      <label>Modelo<input id="explainModel" value="${esc($('#model')?.value || '')}" required></label>
+      <label>Modelo<input id="explainModel" value="${esc($('#model')?.value || defaults.model)}" required></label>
       <label>Clave de API (opcional)<input id="explainKey" type="password" autocomplete="off"></label>
       <div class="fields stack"><label><input id="omitIPs" type="checkbox">Omitir IP agregadas</label><label><input id="omitHistory" type="checkbox" checked>Omitir historial del chat</label></div>
       <button id="previewExplanation" class="primary">Revisar envío</button>
-    </form><div id="explanationPreview" class="stack" hidden></div><section id="interpretation" class="stack" aria-live="polite"></section>` : '<p>El administrador debe definir LOGANALYSIS_AI_ENDPOINT.</p>'}
+    </form><div id="explanationPreview" class="stack" hidden></div><section id="interpretation" class="stack" aria-live="polite"></section>` : `<p>${aiBlockedMessage}</p>`}
   </details>`, 'wide')
 
   function openSelection(pair) {
@@ -1096,6 +1098,7 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
   })
 
   if (!canSend) return
+  $('#explainKey').value = aiKey(endpoint)
   const form = $('#explanationForm'), preview = $('#explanationPreview'), request = $('#previewExplanation')
   const interpretation = $('#interpretation')
   const active = () => modal.open && modal.contains(form) && turn === serial && id === c?.ID
@@ -1688,21 +1691,103 @@ async function undoProposal(turn, update) {
   }
 }
 
+const localAIEndpoint = 'http://127.0.0.1:11434/v1/chat/completions'
+const aiBlockedMessage = 'El administrador debe definir un LOGANALYSIS_AI_ENDPOINT válido.'
+const aiBlocked = () => (catalog.Remote || catalog.EndpointManaged) && !catalog.Endpoint
+const aiKey = (endpoint) => aiCredential?.endpoint === endpoint ? aiCredential.key : ''
+function aiDefaults() {
+  let saved
+  try {
+    saved = JSON.parse(localStorage.getItem('ai-settings'))
+  } catch {
+    // Older or damaged preferences can be replaced when the user saves again.
+  }
+  return {
+    endpoint: catalog.Endpoint || (typeof saved?.endpoint === 'string' && saved.endpoint) || localAIEndpoint,
+    model: (typeof saved?.model === 'string' && saved.model) || catalog.Model || '',
+  }
+}
+
+function localAIAddress(endpoint) {
+  try {
+    const url = new URL(endpoint)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash &&
+      url.pathname.endsWith('/chat/completions') &&
+      (['localhost', '[::1]'].includes(url.hostname) || /^(127(?:\.\d{1,3}){3}|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/.test(url.hostname))
+  } catch {
+    return false
+  }
+}
+
+function setupModelDiscovery(url, name) {
+  const panel = $('#aiDiscovery'), picker = $('#discoveredModels'), refresh = $('#refreshModels')
+  const status = $('#aiDiscoveryStatus'), choice = picker.closest('label')
+  let probe, timer
+
+  function discover(delay = 0) {
+    probe?.abort()
+    clearTimeout(timer)
+    const endpoint = url.value.trim()
+    panel.hidden = !localAIAddress(endpoint)
+    choice.hidden = true
+    picker.replaceChildren(new Option('Selecciona uno de los modelos', ''))
+    status.textContent = ''
+    if (panel.hidden) return
+
+    const signal = (probe = new AbortController()).signal
+    const current = () => !signal.aborted && panel.isConnected && modal.open
+    refresh.disabled = true
+    status.textContent = 'Buscando modelos locales…'
+    timer = setTimeout(async () => {
+      if (!current()) return
+      try {
+        const models = await api('ai-models', { AI: { endpoint } }, signal, null)
+        if (!current()) return
+        for (const { id, loaded } of models) picker.add(new Option(loaded ? `${id} · En memoria` : id, id))
+        picker.value = [...picker.options].some((option) => option.value === name.value) ? name.value : ''
+        choice.hidden = !models.length
+        status.textContent = models.length ? '' : 'El proveedor local no ofrece modelos. Puedes escribir su nombre a mano.'
+      } catch (e) {
+        if (current()) status.textContent = `${e.message}. Puedes escribir el modelo a mano.`
+      } finally {
+        if (current()) refresh.disabled = false
+      }
+    }, delay)
+  }
+
+  picker.onchange = () => {
+    if (picker.value) {
+      name.value = picker.value
+      name.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  }
+  name.oninput = () => { picker.value = [...picker.options].some((option) => option.value === name.value) ? name.value : '' }
+  refresh.onclick = () => discover()
+  modal.addEventListener('close', () => {
+    if (modal.open && panel.isConnected) return
+    clearTimeout(timer)
+    probe?.abort()
+  }, { once: true })
+  return discover
+}
+
 function ai() {
-  const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
+  const { endpoint, model } = aiDefaults()
   $('#chat').innerHTML =
-    `<div class="row chat-head">${icon('bot')}<h2>Asistente IA</h2><span class="spacer"></span><button class="quiet" id="hideChat" title="Cerrar (Esc)" aria-label="Cerrar chat">${icon('close')}</button></div>
+    `<div class="row chat-head">${icon('bot')}<h2>Asistente IA</h2><span class="spacer"></span><button class="quiet" id="chatSettings" title="Configuración de IA" aria-label="Configuración de IA">${icon('settings')}</button><button class="quiet" id="hideChat" title="Cerrar (Esc)" aria-label="Cerrar chat">${icon('close')}</button></div>
   <div id="scope" class="break"></div>
   <details class="connection" open><summary>Conexión al modelo</summary><div class="stack">
   <label>Endpoint de Chat Completions<input id="endpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''}></label>
-  <label>Modelo<input id="model" placeholder="Nombre del modelo"></label>
+  <label>Modelo<input id="model" value="${esc(model)}" placeholder="Nombre del modelo"></label>
   <label>Clave de API (opcional)<input id="key" type="password" autocomplete="off"></label>
-  <small>La conversación y la clave se borran al cambiar de caso o recargar.</small></div></details>
+  <small>Los cambios aquí se aplican al caso abierto.</small></div></details>
   <div id="answers" class="stack" role="log" aria-live="polite"></div>
   <div class="compose stack">
   <textarea id="question" aria-label="Pregunta" placeholder="Pregunta por los eventos o pide un panel…" rows="3"></textarea>
   <div class="row"><button id="forget" class="quiet">Borrar chat</button><span class="spacer"></span><button id="preview" title="Ctrl + Intro" class="primary">Revisar envío ${icon('next')}</button></div></div>`
   $('#hideChat').onclick = () => setChat(false)
+  $('#chatSettings').onclick = openSettings
+  $('#key').value = aiKey(endpoint)
   $('#question').onkeydown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
@@ -1712,9 +1797,9 @@ function ai() {
   $('#endpoint').oninput = () => {
     $('#key').value = ''
   }
-  if (catalog.Remote && !catalog.Endpoint) {
+  if (aiBlocked()) {
     $('#preview').disabled = true
-    $('#answers').textContent = 'El administrador debe definir LOGANALYSIS_AI_ENDPOINT.'
+    $('#answers').textContent = aiBlockedMessage
     return
   }
   function answers() {
@@ -1756,6 +1841,7 @@ function ai() {
       question: $('#question').value,
       history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
     }
+    const key = $('#key').value
     const context = proposalContext(), turns = historyAI, log = $('#answers')
     const active = () => c?.ID === context.owner.ID && historyAI === turns && $('#answers') === log
     const canSend = () => active() && sameProposalContext(context)
@@ -1780,7 +1866,7 @@ function ai() {
       try {
         const result = await api(
           'ai',
-          { Query, AI: { ...AI, key: $('#key').value, confirm: res.digest } },
+          { Query, AI: { ...AI, key, confirm: res.digest } },
           sendSignal,
           context.owner.ID,
         )
@@ -1870,11 +1956,37 @@ overlay.onchange = syncPanels
 adapt()
 const settings = { compact: 'Filas compactas', noChart: 'Ocultar la gráfica en el explorador' }
 for (const k in settings) document.body.classList.toggle(k, localStorage.getItem(k) === '1')
-$('#settings').onclick = () => {
+const root = document.documentElement
+root.dataset.theme = localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
+$('#settings').onclick = openSettings
+function openSettings() {
   if (narrow.matches) setMenu(false)
+  const { endpoint, model } = aiDefaults()
   dialog(
-    'Configurar vista',
-    `<p>Estas preferencias se guardan en este navegador.</p><div class="fields stack">${Object.entries(
+    'Configuración',
+    `<p>El destino, el modelo y las preferencias de vista se guardan en este navegador.</p>
+    <div class="settings-grid">
+    <section class="panel stack" aria-labelledby="aiSettingsTitle">
+      <h3 id="aiSettingsTitle">Conexión de IA</h3>
+      ${aiBlocked() ? `<p>${aiBlockedMessage}</p>` : `<form id="aiSettings" class="stack">
+        <label>URL de Chat Completions<input id="aiEndpoint" type="url" required maxlength="2048" value="${esc(endpoint)}" aria-describedby="aiEndpointHelp" ${catalog.Endpoint ? 'readonly' : ''}></label>
+        <small id="aiEndpointHelp">${catalog.Endpoint ? 'Destino fijado por el administrador.' : 'Usa la URL completa acabada en /chat/completions. Para una API externa, usa HTTPS y escribe el modelo.'}</small>
+        <div id="aiDiscovery" class="stack" hidden>
+          <label hidden>Modelos detectados<select id="discoveredModels"></select></label>
+          <div class="actions"><button type="button" id="refreshModels">Actualizar modelos locales</button></div>
+          <span id="aiDiscoveryStatus" role="status" class="muted"></span>
+        </div>
+        <label>Modelo<input id="aiModel" required maxlength="160" value="${esc(model)}" placeholder="Nombre exacto del modelo"></label>
+        <label>Clave de API (opcional)<input id="aiKey" type="password" maxlength="4096" autocomplete="off" aria-describedby="aiKeyHelp"></label>
+        <small id="aiKeyHelp">La clave permanece en memoria hasta que recargues o cierres esta pestaña.</small>
+        <div class="actions"><button id="saveAI" class="primary">Guardar conexión</button><button type="button" id="resetAI">Restablecer</button></div>
+        <span id="aiSettingsStatus" role="status" class="muted"></span><p class="error" role="alert"></p>
+      </form>`}
+    </section>
+    <section class="panel stack" aria-labelledby="viewSettingsTitle">
+    <h3 id="viewSettingsTitle">Apariencia</h3>
+    <label>Tema<select id="theme"><option value="dark">Oscuro</option><option value="light">Claro</option></select></label>
+    <div class="fields stack">${Object.entries(
       settings,
     )
       .map(
@@ -1882,8 +1994,15 @@ $('#settings').onclick = () => {
           `<label><input data-setting="${k}" type="checkbox" ${document.body.classList.contains(k) ? 'checked' : ''}>${label}</label>`,
       )
       .join('')}</div>
- ${c?.Total ? '<h3>Personalizar la pestaña activa</h3><div class="actions"><button id="setColumns">Columnas visibles</button><button id="setCharts">Gráficos del panel</button></div>' : ''}`,
+    ${c?.Total ? '<h3>Personalizar la pestaña activa</h3><div class="actions"><button id="setColumns">Columnas visibles</button><button id="setCharts">Gráficos del panel</button></div>' : ''}
+    </section></div>`,
+    'wide',
   )
+  $('#theme').value = root.dataset.theme
+  $('#theme').onchange = (e) => {
+    root.dataset.theme = e.target.value
+    localStorage.setItem('theme', e.target.value)
+  }
   $$('[data-setting]').forEach(
     (input) =>
       (input.onchange = () => {
@@ -1895,6 +2014,61 @@ $('#settings').onclick = () => {
     $('#setColumns').onclick = () => pick('Columns', 'Columnas visibles')
     $('#setCharts').onclick = () => pick('Charts', 'Agrupar por campo')
   }
+  const form = $('#aiSettings')
+  if (!form) return
+  const url = $('#aiEndpoint'), name = $('#aiModel'), secret = $('#aiKey'), save = $('#saveAI'), reset = $('#resetAI')
+  const status = $('#aiSettingsStatus'), feedback = form.querySelector('.error')
+  const discover = setupModelDiscovery(url, name)
+  secret.value = aiKey(endpoint)
+  url.oninput = () => {
+    secret.value = ''
+    discover(350)
+  }
+  form.oninput = () => { status.textContent = feedback.textContent = '' }
+  function applyDefaults() {
+    const { endpoint, model } = aiDefaults()
+    url.value = endpoint
+    name.value = model
+    secret.value = aiKey(endpoint)
+    if (!$('#endpoint')) return
+    if ($('#endpoint').value.trim() !== endpoint) $('#forget').click()
+    $('#endpoint').value = endpoint
+    $('#model').value = model
+    $('#key').value = secret.value
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    if (save.disabled) return
+    const values = [url.value, name.value, secret.value]
+    const [endpoint, model, key] = values.map((value) => value.trim())
+    status.textContent = feedback.textContent = ''
+    if (new TextEncoder().encode(key).length > 4096) {
+      feedback.textContent = 'La clave de API supera 4096 bytes.'
+      return
+    }
+    save.disabled = reset.disabled = true
+    try {
+      await api('ai-settings', { AI: { endpoint, model } })
+      if (!modal.open || !form.isConnected || [url.value, name.value, secret.value].some((value, i) => value !== values[i])) return
+      localStorage.setItem('ai-settings', JSON.stringify({ endpoint: catalog.Endpoint ? '' : endpoint, model }))
+      aiCredential = key ? { endpoint, key } : undefined
+      applyDefaults()
+      status.textContent = 'Conexión guardada.'
+    } catch (e) {
+      if (modal.open && form.isConnected) feedback.textContent = e.message
+    } finally {
+      save.disabled = reset.disabled = false
+    }
+  }
+  reset.onclick = () => {
+    localStorage.removeItem('ai-settings')
+    aiCredential = undefined
+    applyDefaults()
+    discover()
+    feedback.textContent = ''
+    status.textContent = 'Conexión restablecida.'
+  }
+  discover()
 }
 $('#keys').onclick = () => {
   if (narrow.matches) setMenu(false)

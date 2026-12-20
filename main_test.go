@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Luzvader/LogAnalysis-GUI/internal/cases"
@@ -34,7 +35,7 @@ func TestWebCase(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, p := range []string{"list", "new", "add", "import", "info", "members", "search", "save", "run", "summary", "coverage", "ai", "export"} {
+	for _, p := range []string{"list", "new", "add", "import", "info", "members", "search", "save", "run", "summary", "coverage", "ai", "ai-settings", "export"} {
 		call(p, "{}", "", 401)
 	}
 	var id string
@@ -79,6 +80,111 @@ func TestWebCase(t *testing.T) {
 	}
 	call("info?id=../unknown", "{}", srv.secret, 400)
 	call("add"+sid+"&name=empty", "", srv.secret, 400)
+}
+
+func TestAISettings(t *testing.T) {
+	var requests atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(provider.Close)
+	endpoint := provider.URL + "/v1/chat/completions"
+	otherEndpoint := provider.URL + "/other/chat/completions"
+	const defaultModel = "server-default"
+	t.Setenv("LOGANALYSIS_AI_MODEL", defaultModel)
+	for _, check := range []struct {
+		name, pin, endpoint, model string
+		remote                     bool
+		want                       int
+	}{
+		{"local", "", endpoint, "test-model", false, 200},
+		{"missing endpoint", "", "", "test-model", false, 400},
+		{"invalid endpoint", "", provider.URL, "test-model", false, 400},
+		{"missing model", "", endpoint, " ", false, 400},
+		{"model too long", "", endpoint, strings.Repeat("a", 161), false, 400},
+		{"local pin", endpoint, otherEndpoint, "test-model", false, 400},
+		{"remote without pin", "", endpoint, "test-model", true, 400},
+		{"remote invalid pin", provider.URL, endpoint, "test-model", true, 400},
+		{"remote pinned", endpoint, endpoint, "test-model", true, 200},
+		{"remote different destination", endpoint, otherEndpoint, "test-model", true, 400},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			t.Setenv("LOGANALYSIS_AI_ENDPOINT", check.pin)
+			srv := app{store: cases.Store{Root: t.TempDir()}, secret: "test-access", remote: check.remote}
+			handler := srv.handler()
+			call := func(op, body string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(http.MethodPost, "/api/"+op, strings.NewReader(body))
+				r.Header.Set("Authorization", "Bearer "+srv.secret)
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				return w
+			}
+			body, err := json.Marshal(map[string]any{"AI": map[string]string{"endpoint": check.endpoint, "model": check.model}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := call("ai-settings", string(body))
+			if w.Code != check.want || (w.Code == 200 && strings.TrimSpace(w.Body.String()) != "true") {
+				t.Fatalf("ai-settings: HTTP %d: %s", w.Code, w.Body.String())
+			}
+			w = call("list", "{}")
+			var catalog struct {
+				Endpoint, Model string
+				EndpointManaged bool
+			}
+			err = json.Unmarshal(w.Body.Bytes(), &catalog)
+			wantEndpoint := ""
+			if check.pin == endpoint {
+				wantEndpoint = endpoint
+			}
+			if w.Code != 200 || err != nil || catalog.Endpoint != wantEndpoint || catalog.Model != defaultModel || catalog.EndpointManaged != (check.pin != "") {
+				t.Fatalf("list: HTTP %d: %s (%v)", w.Code, w.Body.String(), err)
+			}
+		})
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("validation contacted the provider %d time(s)", got)
+	}
+}
+
+func TestModelDiscoveryAPI(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/local/models" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL)
+		}
+		w.Write([]byte(`{"data":[{"id":"local-model"}]}`))
+	}))
+	defer provider.Close()
+	endpoint := provider.URL + "/local/chat/completions"
+	const access = "test-access"
+	for _, test := range []struct {
+		name, pin, bearer string
+		remote            bool
+		status            int
+	}{
+		{"local before opening a case", "", access, false, 200},
+		{"requires authorization", "", "", false, 401},
+		{"shared instance requires pin", "", access, true, 400},
+		{"shared instance allows its loopback pin", endpoint, access, true, 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("LOGANALYSIS_AI_ENDPOINT", test.pin)
+			handler := app{store: cases.Store{Root: t.TempDir()}, secret: access, remote: test.remote}.handler()
+			r := httptest.NewRequest(http.MethodPost, "/api/ai-models", strings.NewReader(`{"AI":{"endpoint":"`+endpoint+`","key":"dummy"}}`))
+			r.Header.Set("Authorization", "Bearer "+test.bearer)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != test.status || (w.Code == 200 && strings.TrimSpace(w.Body.String()) != `[{"id":"local-model"}]`) {
+				t.Fatalf("ai-models: HTTP %d: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("%d provider requests, want 2", got)
+	}
 }
 
 func TestStaticUI(t *testing.T) {

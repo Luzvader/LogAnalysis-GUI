@@ -76,7 +76,7 @@ const explanationQuestion = "Interpreta brevemente esta selección en español. 
 var confirmationKey = []byte(rand.Text())
 
 func Run(ctx context.Context, req Request, data Data) (Result, error) {
-	if err := CheckEndpoint(req.Endpoint); err != nil {
+	if err := CheckConnection(req.Endpoint, req.Model); err != nil {
 		return Result{}, err
 	}
 	if req.Explain {
@@ -85,8 +85,8 @@ func Run(ctx context.Context, req Request, data Data) (Result, error) {
 	if req.OmitHistory {
 		req.History = nil
 	}
-	if strings.TrimSpace(req.Model) == "" || len(req.Model) > 160 || strings.TrimSpace(req.Question) == "" || len(req.Question) > 2400 || len(req.Key) > 4096 || strings.ContainsAny(req.Key, "\r\n") {
-		return Result{}, errors.New("revisa el modelo, la clave y la pregunta (máximo 2400 bytes)")
+	if strings.TrimSpace(req.Question) == "" || len(req.Question) > 2400 || len(req.Key) > 4096 || strings.ContainsAny(req.Key, "\r\n") {
+		return Result{}, errors.New("revisa la clave y la pregunta (máximo 2400 bytes)")
 	}
 	data = selectData(data, req.Explain, req.OmitIPs)
 	summary, rtk := compact(ctx, data)
@@ -112,6 +112,17 @@ func Run(ctx context.Context, req Request, data Data) (Result, error) {
 		return Result{}, err
 	}
 	return result, nil
+}
+
+// CheckConnection validates the settings without contacting the provider.
+func CheckConnection(endpoint, model string) error {
+	if err := CheckEndpoint(endpoint); err != nil {
+		return err
+	}
+	if strings.TrimSpace(model) == "" || len(model) > 160 {
+		return errors.New("indica el nombre del modelo, con un máximo de 160 bytes")
+	}
+	return nil
 }
 
 // CheckEndpoint validates the full Chat Completions URL and the server's destination policy.

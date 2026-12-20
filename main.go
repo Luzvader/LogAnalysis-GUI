@@ -104,7 +104,19 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		return localrules.List(), nil
 	case "list":
 		list, err := a.store.List(ctx)
-		return map[string]any{"Cases": list, "Endpoint": interactiveEndpoint(), "Remote": a.remote, "QuickFilters": quickfilters.Enabled()}, err
+		return map[string]any{
+			"Cases": list, "Endpoint": interactiveEndpoint(), "Model": os.Getenv("LOGANALYSIS_AI_MODEL"),
+			"EndpointManaged": os.Getenv("LOGANALYSIS_AI_ENDPOINT") != "", "Remote": a.remote,
+			"QuickFilters": quickfilters.Enabled(),
+		}, err
+	case "ai-settings", "ai-models":
+		if a.remote && interactiveEndpoint() == "" {
+			return nil, errors.New("configura LOGANALYSIS_AI_ENDPOINT en el servidor")
+		}
+		if op == "ai-models" {
+			return assistant.LocalModels(ctx, in.AI.Endpoint)
+		}
+		return true, assistant.CheckConnection(in.AI.Endpoint, in.AI.Model)
 	case "new":
 		return a.store.Create(ctx, in.Name, cases.View{}, nil)
 	case "import":

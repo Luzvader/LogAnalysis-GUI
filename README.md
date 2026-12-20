@@ -48,6 +48,10 @@ En el primer arranque desde el código fuente, Go descarga las dependencias. Si 
 > [!TIP]
 > Prueba **Explorar registros de ejemplo** en la pantalla inicial. En **Detecciones**, selecciona **Denegaciones de red** y pulsa **Ejecutar y guardar**. La muestra contiene 420 coincidencias. Abre una, añade una nota y vuelve a ella con <kbd>Alt</kbd> + <kbd>G</kbd>.
 
+### Configurar la IA
+
+El modelo local recomendado es **Gemma 3 12B** (`gemma3:12b`) con Ollama. Abre **Configuración → Conexión de IA**, elígelo entre los modelos detectados y guarda la conexión. Para una API externa, escribe la URL completa de Chat Completions, el identificador del modelo y la clave si el proveedor la requiere. [Instalación y configuración de la IA](docs/INSTALACION.md#configurar-la-ia).
+
 ## De los registros a los hallazgos
 
 | | |
@@ -81,7 +85,7 @@ El código de LogAnalysis se distribuye bajo [Apache 2.0](LICENSE). Las reglas e
 Los lectores cubren variantes de Fortinet, Palo Alto, Check Point, WatchGuard, SonicWall, Cisco, Juniper, Sophos, pfSense, Netfilter, Proxmox y Windows Firewall. Se admiten texto, syslog, CSV/TSV, CEF, LEEF, JSON, JSONL, XML, XLSX, ZIP, 7z, RAR4, RAR5 y GZip. Los archivos con varios logs se pueden explorar como una sola secuencia cronológica. La [matriz de formatos](internal/firewall/README.md) indica qué campos se interpretan y qué variantes requieren revisión.
 
 > [!IMPORTANT]
-> Los casos y los ZIP contienen datos sensibles y se guardan sin cifrado propio. Protégelos en el almacenamiento. El asistente solo contacta al proveedor cuando confirmas el envío. El resumen puede incluir IP y texto de la conversación.
+> Los casos y los ZIP contienen datos sensibles y se guardan sin cifrado propio. Protégelos en el almacenamiento. En el chat, revisas y confirmas cada envío. El resumen puede incluir IP y texto de la conversación. Si activas los filtros rápidos de IA, autorizas una vez por caso que el proveedor reciba únicamente recuentos agregados.
 
 ## Documentación
 
