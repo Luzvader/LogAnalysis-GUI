@@ -122,7 +122,6 @@ func build(goos, arch string) error {
 }
 
 func addPackageFiles(root string, files map[string][]byte) error {
-	const guide = "docs/INSTALACION.md"
 	docs, err := os.Lstat(filepath.Join(root, "docs"))
 	if err != nil {
 		return err
@@ -130,17 +129,19 @@ func addPackageFiles(root string, files map[string][]byte) error {
 	if !docs.IsDir() {
 		return errors.New("docs debe ser un directorio")
 	}
-	guidePath := filepath.Join(root, filepath.FromSlash(guide))
-	info, err := os.Lstat(guidePath)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("docs/INSTALACION.md debe ser un archivo regular")
-	}
-	files[guide], err = os.ReadFile(guidePath)
-	if err != nil {
-		return err
+	for _, name := range []string{"README.md", "docs/INSTALACION.md"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s debe ser un archivo regular", name)
+		}
+		files[name], err = os.ReadFile(path)
+		if err != nil {
+			return err
+		}
 	}
 
 	ctfs := filepath.Join(root, "CTFs")
