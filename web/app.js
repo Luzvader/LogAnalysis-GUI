@@ -210,6 +210,7 @@ function sidebar() {
 }
 async function openCase(id) {
   if (c && saveTimer) await save()
+  else await lastSave.catch(() => {})
   const data = await api('info', {}, undefined, id)
   if (c?.ID !== id) {
     historyAI = []
@@ -594,11 +595,17 @@ function explore() {
   const turn = serial,
     signal = controller.signal
   const marked = v.Filter.Marked
+  const scopedRule = v.Filter.Rule && hasSelection(v.Filter)
   work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small></div>
  <div class="query-tools"><form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="IP o texto"><button class="primary">Buscar</button></form><button type="button" id="filter">${icon('filter')}Filtros</button></div>
- <div class="filters"></div>${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
+ <div class="filters"></div>${scopedRule ? '<div class="actions"><button id="globalMatches">Ver coincidencias de todo el caso</button></div>' : ''}${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
  <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
   chips()
+  if (scopedRule)
+    $('#globalMatches').onclick = () => {
+      v.Filter = { Equals: {}, Rule: v.Filter.Rule }
+      refresh('search')
+    }
   if (marked)
     $('#classFilter').onchange = (e) => {
       v.Filter.Category = e.target.value
@@ -779,22 +786,29 @@ function ruleCredit() {
 function missingFields(r) {
   return (r.Fields || []).filter((group) => !group.split('|').some((key) => c.Fields.includes(key)))
 }
+function hasSelection(f) {
+  return f.Source || f.Member || f.From || f.To || f.Text || f.Marked || f.Category || Object.keys(f.Equals).length
+}
 async function rules() {
-  work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
+  const turn = serial, screenSignal = controller.signal
+  work.innerHTML = `<div class="title"><h1>Detecciones</h1><small id="rulesCount"></small></div>
  <div class="grid rule-layout"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
  <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
  <p>Se examinan todos los eventos del caso. Sigma usa los campos extraídos y YARA el texto raw. Se admite un subconjunto de cada lenguaje.</p>
  <div class="actions"><button id="readRule">Cargar archivo</button><input id="ruleFile" type="file" hidden accept=".yml,.yaml,.yar,.yara,.txt"><button id="scan" class="primary">${icon('shield')}Ejecutar y guardar</button></div>
  <small id="credit" class="break" aria-live="polite"></small>
- <h2>Reglas del caso</h2><p>Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="template" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong>${r.Author ? `<small>${esc(r.Author)}</small>` : ''}</button>`).join('')}</article>
+ <section id="runResult" class="stack" hidden><h3 id="runName" class="break"></h3><p id="runTotals" role="status"></p><div class="actions"><button id="viewSelection" class="primary" aria-describedby="runTotals">Ver coincidencias en esta selección</button><button id="viewGlobal" aria-describedby="runTotals">Ver coincidencias de todo el caso</button></div></section>
+ <h2>Reglas del caso</h2><p>Si repites un nombre se actualiza esa regla.</p><div id="caseRules" class="stack"></div></article>
  <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount" aria-live="polite"></small></div>
  <div class="row"><input type="search" class="spacer" id="ruleSearch" aria-label="Buscar regla" placeholder="Regla, campo o autor"><select id="ruleOrigin" aria-label="Origen de reglas"><option value="">Todo origen</option></select></div>
  <label class="available"><input type="checkbox" id="onlyAvailable"> Solo con campos presentes en el caso</label>
  <div id="library" class="stack" aria-label="Plantillas instaladas"></div></article></div>`
   const code = $('#code'),
     name = $('#ruleName'),
-    kind = $('#kind')
+    kind = $('#kind'),
+    scan = $('#scan'),
+    result = $('#runResult')
   let originalAuthor = ''
   function edit(r) {
     name.value = r.Name
@@ -815,9 +829,12 @@ async function rules() {
     code.value = sampleRules[kind.value]
   }
   kind.onchange()
-  $$('[data-rule]').forEach(
-    (b) => (b.onclick = () => edit(v.Rules[b.dataset.rule])),
-  )
+  function renderCaseRules() {
+    $('#rulesCount').textContent = `${v.Rules.length} guardadas`
+    $('#caseRules').innerHTML = v.Rules.map((r, i) => `<button class="template" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong>${r.Author ? `<small>${esc(r.Author)}</small>` : ''}</button>`).join('')
+    $$('[data-rule]').forEach((b) => (b.onclick = () => edit(v.Rules[b.dataset.rule])))
+  }
+  renderCaseRules()
   $('#readRule').onclick = () => $('#ruleFile').click()
   $('#ruleFile').onchange = async (e) => {
     const file = e.target.files[0]
@@ -825,22 +842,61 @@ async function rules() {
     if (file.size > 65536) throw Error('Máximo 64 KiB por regla')
     edit({ Name: file.name, Kind: /\.yar(a)?$/i.test(file.name) ? 'yara' : 'sigma', Source: await file.text() })
   }
-  $('#scan').onclick = async () => {
+  scan.onclick = async () => {
     const rule = { Name: name.value.trim(), Source: code.value, Kind: kind.value }
-    const signal = loading('Evaluando ' + num(c.Total) + ' eventos…')
-    try {
-      const { Count, Author } = await api('run', { Rule: rule, WithAuthor: true }, signal)
-      rule.Author = Author || originalAuthor
-      v.Rules = [rule, ...v.Rules.filter((r) => r.Name !== rule.Name)]
-      v.Filter = { Equals: {}, Rule: rule.Name }
+    const id = c.ID, author = originalAuthor
+    const selection = { ...structuredClone(v.Filter), Rule: rule.Name }
+    const global = { Equals: {}, Rule: rule.Name }
+    const operation = loading('Evaluando ' + num(c.Total) + ' eventos…')
+    const signal = AbortSignal.any([operation, screenSignal])
+    const matches = (count) => num(count) + (count === 1 ? ' coincidencia' : ' coincidencias')
+    const show = (filter) => {
+      v.Filter = filter
       refresh('search')
-      toast(num(Count) + (Count === 1 ? ' coincidencia' : ' coincidencias') + ruleCredit())
+    }
+    scan.disabled = result.hidden = true
+    try {
+      const { Count, Author } = await api('run', { Rule: rule, WithAuthor: true }, signal, id)
+      if (signal.aborted || turn !== serial) return
+      rule.Author = Author || author
+      v.Rules = [rule, ...v.Rules.filter((r) => r.Name !== rule.Name)]
+      if (!hasSelection(selection)) {
+        show(global)
+        toast(matches(Count) + ruleCredit())
+        return
+      }
+      renderCaseRules()
+      await save()
+      if (turn !== serial) return
+      if (busy.signal === operation) $('#process').textContent = 'Contando coincidencias en la selección…'
+      let total, status = 'Selección: recuento cancelado.'
+      try {
+        const { Total } = await api('summary', { Query: { Filter: selection } }, signal, id)
+        if (!signal.aborted) {
+          total = Total
+          status = 'Selección: ' + matches(total)
+        }
+      } catch (e) {
+        if (!signal.aborted) status = 'No se pudo contar la selección. ' + e.message
+      }
+      if (turn !== serial) return
+      $('#runName').textContent = rule.Name
+      result.hidden = false
+      $('#runTotals').textContent = 'Caso: ' + matches(Count) + ' · ' + status
+      const localButton = $('#viewSelection'), globalButton = $('#viewGlobal')
+      localButton.disabled = total === undefined
+      localButton.onclick = () => show(selection)
+      globalButton.onclick = () => show(global)
+      if ([document.body, scan, $('#abort')].includes(document.activeElement))
+        (localButton.disabled ? globalButton : localButton).focus()
+    } catch (e) {
+      if (!signal.aborted && turn === serial) throw e
     } finally {
-      $('#busy').hidden = true
+      scan.disabled = false
+      if (busy.signal === operation) $('#busy').hidden = true
     }
   }
-  const turn = serial
-  library ??= await api('library')
+  library ??= await api('library', {}, screenSignal)
   if (serial !== turn) return
   const origin = $('#ruleOrigin'), search = $('#ruleSearch'), available = $('#onlyAvailable'), list = $('#library')
   for (const label of new Set(library.map((r) => r.Origin))) origin.add(new Option(label))
