@@ -12,12 +12,13 @@ const proc = spawn(process.argv[2], ['-listen', '127.0.0.1:0', '-no-browser', '-
   env: { ...process.env, LOGANALYSIS_TOKEN: '', LOGANALYSIS_AI_ENDPOINT: '' },
   windowsHide: true,
 })
-let requests = 0
+let requests = 0, lastBody
 const ai = http.createServer((r, w) => {
   let body = ''
   r.on('data', (x) => (body += x))
   r.on('end', () => {
     requests++
+    lastBody = body
     assert(!body.includes('FW-LAB') && !body.includes('Anotación reservada'))
     w.end(
       JSON.stringify({
@@ -201,6 +202,57 @@ async function run() {
     await wait('.rank')
     assert.equal(await p.locator('.rank').count(), 1)
     await click('#hideChat')
+    await click('#explain')
+    assert.equal(await p.locator('#explainTotal').textContent(), '420')
+    assert.equal(await p.locator('#explainUndated').textContent(), '0')
+    await click('summary:text-is("Interpretación opcional con IA")')
+    await p.uncheck('#omitHistory')
+    await click('#previewExplanation')
+    await wait('#send')
+    const firstPreview = await p.locator('#explanationPreview pre').textContent()
+    assert.match(firstPreview, /192\.0\.2\./)
+    assert.match(firstPreview, /Vista de denegaciones/)
+    await p.check('#omitIPs')
+    await p.check('#omitHistory')
+    assert.equal(await p.locator('#send').count(), 0)
+    await click('#previewExplanation')
+    await wait('#send')
+    const reviewed = await p.locator('#explanationPreview pre').textContent()
+    assert.doesNotMatch(reviewed, /192\.0\.2\.|203\.0\.113\.|Vista de denegaciones/)
+    assert.equal(requests, 1)
+    await click('#send')
+    await wait('#interpretation pre:text-is("Prueba local")')
+    assert.equal(requests, 2)
+    assert.equal(lastBody, reviewed)
+    assert.equal(await p.locator('#explainTotal').textContent(), '420')
+    await p.uncheck('#omitIPs')
+    assert.equal(await p.locator('#interpretation pre').count(), 0)
+    await click('#previewExplanation')
+    await wait('#send')
+    let releaseResponse, responseReady
+    const holdResponse = new Promise((resolve) => { releaseResponse = resolve })
+    const responseArrived = new Promise((resolve) => { responseReady = resolve })
+    await p.route('**/api/ai?*', async (route) => {
+      const response = await route.fetch()
+      responseReady()
+      await holdResponse
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      await click('#send')
+      await responseArrived
+      await p.check('#omitIPs')
+    } finally {
+      releaseResponse()
+    }
+    await wait('#previewExplanation:enabled')
+    assert.equal(requests, 3)
+    assert.equal(await p.locator('#interpretation').textContent(), '')
+    assert.equal(await p.locator('#send').count(), 0)
+    await click('[data-explain-filter]')
+    await wait('h1:text-is("Explorador")')
+    await wait('.chip:has-text("action = deny")')
+    await wait('#hits:text-is("420 eventos")')
     await nav('notes')
     await p.fill('#notes', 'Proof <script> test')
     await click('#save')
