@@ -575,6 +575,9 @@ td.raw {
 .rule-layout {
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
 }
+.rule-layout label.spacer {
+  min-width: 0;
+}
 @container (max-width: 735px) {
   .rule-layout {
     grid-template-columns: minmax(0, 1fr);
