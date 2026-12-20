@@ -162,6 +162,11 @@ select {
   border-color: var(--control);
   color: var(--text);
 }
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 textarea {
   resize: vertical;
   min-height: 110px;
