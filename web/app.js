@@ -391,7 +391,7 @@ $('#export').onclick = async () => {
 
 const src = (id) => c.Sources.find((x) => x.ID === id)?.Name || '—'
 const utc = (s) => new Date(s * 1000).toISOString().slice(0, 19).replace('T', ' ')
-function chips() {
+function chips(apply = refresh) {
   const f = v.Filter
   let items = []
   if (f.Marked)
@@ -422,13 +422,13 @@ function chips() {
     (b) =>
       (b.onclick = () => {
         items[b.dataset.chip][1]()
-        refresh()
+        apply()
       }),
   )
   if ($('#clear'))
     $('#clear').onclick = () => {
       v.Filter = { Equals: {} }
-      refresh()
+      apply()
     }
 }
 function refresh(to = screen) {
@@ -479,7 +479,7 @@ function pick(prop, title) {
     refresh()
   }
 }
-function filterDialog() {
+function filterDialog(applyFilter = refresh) {
   const f = v.Filter
   dialog(
     'Filtrar eventos',
@@ -516,8 +516,9 @@ function filterDialog() {
       return
     }
     Object.assign(f, { Source: source.value, Member: member.value, From, To })
-    if ($('#field').value) filter($('#field').value, $('#value').value)
-    else refresh()
+    const field = $('#field').value
+    if (field) f.Equals = { ...f.Equals, [field]: $('#value').value }
+    applyFilter(field ? 'search' : undefined)
   }
 }
 function timeline(s) {
@@ -609,7 +610,7 @@ function explore() {
     v.Filter.Text = $('.search input').value
     refresh()
   }
-  $('#filter').onclick = filterDialog
+  $('#filter').onclick = () => filterDialog()
   $('#columns').onclick = () => pick('Columns', 'Columnas visibles')
   $('#table').onclick = () => {
     v.Raw = false
@@ -734,9 +735,49 @@ async function dashboard() {
   }
 }
 
+function coverageFilters(apply = () => refresh()) {
+  chips(apply)
+  if (!$('.filters').childElementCount) $('.filters').textContent = 'Todas las fuentes'
+  $('#filter').onclick = () => filterDialog(apply)
+}
+async function loadCoverage(status, Library, render, signal = controller.signal) {
+  const id = c.ID
+  try {
+    const data = await api('coverage', { Query: { Filter: v.Filter }, Library }, signal, id)
+    if (signal.aborted || !status.isConnected || c?.ID !== id) return
+    status.textContent = data.Total
+      ? num(data.Total) + (data.Total === 1 ? ' fila en la selección' : ' filas en la selección')
+      : '0 filas en la selección'
+    render(data)
+  } catch (e) {
+    if (!signal.aborted && status.isConnected && c?.ID === id)
+      status.textContent = 'No se pudo calcular la cobertura. ' + e.message
+  }
+}
+function coverageText(label, { NonEmpty, Empty, Absent, Unusable }, total) {
+  const detail = [[Empty, Empty === 1 ? 'vacío' : 'vacíos'], [Absent, Absent === 1 ? 'ausente' : 'ausentes'], [Unusable, 'sin fecha utilizable']]
+    .filter(([count]) => count)
+    .map(([count, state]) => num(count) + ' ' + state)
+    .join(' · ')
+  return label + ': ' + num(NonEmpty) + ' de ' + num(total) + (detail ? ' (' + detail + ')' : '')
+}
 function sources() {
-  work.innerHTML = `<div class="title"><h1>Fuentes</h1><small>${c.Sources.length} archivos</small></div><p>El hash SHA-256 se calcula sobre los bytes originales. Al exportar y restaurar el caso se vuelve a verificar.</p>
+  work.innerHTML = `<div class="title"><h1>Fuentes</h1><small>${c.Sources.length} archivos</small><span class="spacer"></span><button type="button" id="filter">${icon('filter')}Filtros</button></div><div class="filters"></div>
+ <section class="panel stack"><h2>Cobertura de campos</h2><small id="sourceCoverage" role="status">Calculando cobertura…</small><div class="stack" id="sourceCoverageFields"></div></section>
+ <p>El hash SHA-256 se calcula sobre los bytes originales. Al exportar y restaurar el caso se vuelve a verificar.</p>
  ${c.Sources.map((x, i) => `<article class="panel stack"><div class="title">${icon('file')}<h3 class="break">${esc(x.Name)}</h3><span class="spacer"></span><button data-source="${i}">Ver eventos ${icon('next')}</button></div><p>${bytes(x.Size)} · ${num(x.Count)} eventos</p><pre>${x.SHA256}</pre></article>`).join('')}`
+  coverageFilters()
+  loadCoverage($('#sourceCoverage'), false, ({ Total, Fields }) => {
+    if (!Total) return
+    const list = $('#sourceCoverageFields')
+    for (const [k, label] of Object.entries({
+      timestamp: 'Fecha utilizable', action: 'Acción', src_ip: 'IP origen', dst_ip: 'IP destino',
+    })) {
+      const field = document.createElement('span')
+      field.textContent = coverageText(label, Fields[k], Total)
+      list.append(field)
+    }
+  })
   $$('[data-source]').forEach(
     (b) =>
       (b.onclick = () => {
@@ -780,7 +821,7 @@ function missingFields(r) {
   return (r.Fields || []).filter((group) => !group.split('|').some((key) => c.Fields.includes(key)))
 }
 async function rules() {
-  work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
+  work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small><span class="spacer"></span><button type="button" id="filter">${icon('filter')}Filtros</button></div><div class="filters"></div>
  <div class="grid rule-layout"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
  <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
@@ -789,9 +830,19 @@ async function rules() {
  <small id="credit" class="break" aria-live="polite"></small>
  <h2>Reglas del caso</h2><p>Si repites un nombre se actualiza esa regla.</p>${v.Rules.map((r, i) => `<button class="template" data-rule="${i}"><span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong>${r.Author ? `<small>${esc(r.Author)}</small>` : ''}</button>`).join('')}</article>
  <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount" aria-live="polite"></small></div>
+ <small id="libraryCoverage" role="status">Calculando cobertura…</small>
  <div class="row"><input type="search" class="spacer" id="ruleSearch" aria-label="Buscar regla" placeholder="Regla, campo o autor"><select id="ruleOrigin" aria-label="Origen de reglas"><option value="">Todo origen</option></select></div>
- <label class="available"><input type="checkbox" id="onlyAvailable"> Solo con campos presentes en el caso</label>
+ <label class="available"><input type="checkbox" id="onlyAvailable" disabled> Solo con algún valor en cada campo de la selección</label>
  <div id="library" class="stack" aria-label="Plantillas instaladas"></div></article></div>`
+  let updateCoverage
+  function applyCoverageFilters() {
+    modal.close()
+    save()
+    coverageFilters(applyCoverageFilters)
+    chatContext()
+    updateCoverage?.()
+  }
+  coverageFilters(applyCoverageFilters)
   const code = $('#code'),
     name = $('#ruleName'),
     kind = $('#kind')
@@ -844,18 +895,30 @@ async function rules() {
   if (serial !== turn) return
   const origin = $('#ruleOrigin'), search = $('#ruleSearch'), available = $('#onlyAvailable'), list = $('#library')
   for (const label of new Set(library.map((r) => r.Origin))) origin.add(new Option(label))
+  let coverage, coverageRequest
+  const status = $('#libraryCoverage')
+  const navigationSignal = controller.signal
+  const groups = (r) => r.Fields?.length ? r.Fields : ['raw']
+  const label = (group) => group === 'raw' ? 'Texto original (raw)' : group.replaceAll('|', ' o ')
+  function showRuleCoverage(button, r) {
+    const stats = button.querySelector('.coverage-fields')
+    stats.textContent = groups(r).map((group) => coverage?.Total
+      ? coverageText(label(group), coverage.Fields[group], coverage.Total)
+      : label(group)).join('  ·  ')
+    stats.classList.toggle('missing', !!coverage?.Total && groups(r).some((g) => !coverage.Fields[g].NonEmpty))
+  }
   function renderLibrary() {
     const term = search.value.toLowerCase().trim()
     list.replaceChildren()
-    for (const r of library) {
+    for (const [i, r] of library.entries()) {
       if (origin.value && r.Origin !== origin.value) continue
       if (![r.Name, r.Kind, r.Description, r.Author, r.Fields, r.Origin].join(' ').toLowerCase().includes(term)) continue
-      const missing = missingFields(r)
-      if (available.checked && missing.length) continue
+      if (available.checked && coverage?.Total && groups(r).some((g) => !coverage.Fields[g].NonEmpty)) continue
       const button = document.createElement('button')
       button.className = 'template'
-      const hint = missing.length ? 'Faltan campos · ' + missing.join(', ') : r.Fields?.join('  ·  ') || 'raw'
-      button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small><small class="${missing.length ? 'missing' : 'mono'}">${esc(hint)}</small><small>${esc(r.Origin)}${r.Author && r.Author !== r.Origin ? ' · ' + esc(r.Author) : ''}</small>`
+      button.dataset.template = i
+      button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small><small class="coverage-fields mono"></small><small>${esc(r.Origin)}${r.Author && r.Author !== r.Origin ? ' · ' + esc(r.Author) : ''}</small>`
+      showRuleCoverage(button, r)
       button.onclick = () => edit(r)
       list.append(button)
     }
@@ -865,7 +928,35 @@ async function rules() {
     list.scrollTop = 0
   }
   search.oninput = origin.onchange = available.onchange = renderLibrary
+  function updateLibraryRows() {
+    if (available.checked) {
+      const scroll = list.scrollTop
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.template : undefined
+      renderLibrary()
+      if (focused !== undefined)
+        (list.querySelector(`[data-template="${focused}"]`) || search).focus({ preventScroll: true })
+      list.scrollTop = scroll
+      return
+    }
+    for (const button of list.querySelectorAll('[data-template]'))
+      showRuleCoverage(button, library[button.dataset.template])
+  }
   renderLibrary()
+  updateCoverage = () => {
+    coverageRequest?.abort()
+    coverageRequest = new AbortController()
+    const signal = AbortSignal.any([navigationSignal, coverageRequest.signal])
+    coverage = undefined
+    available.disabled = true
+    status.textContent = 'Calculando cobertura…'
+    updateLibraryRows()
+    loadCoverage(status, true, (data) => {
+      coverage = data
+      available.disabled = !data.Total
+      updateLibraryRows()
+    }, signal)
+  }
+  updateCoverage()
 }
 function ai() {
   const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
