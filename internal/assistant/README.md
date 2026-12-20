@@ -30,7 +30,7 @@ Las frecuencias por campo se calculan de forma independiente. Para estudiar una 
 
 Configura `LOGANALYSIS_AI_ENDPOINT` y `LOGANALYSIS_AI_MODEL` en el servidor. Si el proveedor requiere una clave, usa `LOGANALYSIS_AI_KEY`. En el Explorador, pulsa **Activar análisis automático** y revisa el destino y el alcance antes de autorizar los envíos de ese caso. La autorización se conserva en memoria hasta que la desactives, reinicies LogAnalysis o cambie la configuración del proveedor.
 
-Cada partición de hasta 4096 eventos aporta recuentos de acción, protocolo y puerto de destino. Para cada campo se envían hasta 48 valores permitidos, el recuento de los demás valores y el de eventos sin valor. El Explorador muestra cuántos eventos se procesaron y cuántas particiones respondió el proveedor. Las propuestas muestran el recuento de coincidencias del caso calculado localmente y el clic combina los filtros con la vista abierta.
+El análisis cubre todos los eventos en particiones de 4096 eventos. Para los casos grandes aumenta el tamaño de las particiones, con un máximo de 64 peticiones. Cada partición aporta recuentos de acción, protocolo y puerto de destino. Para cada campo se envían hasta 48 valores permitidos, el recuento de los demás valores y el de eventos sin valor. El Explorador muestra cuántos eventos se procesaron y cuántas particiones respondió el proveedor. Las propuestas muestran el recuento de coincidencias del caso calculado localmente y el clic combina los filtros con la vista abierta.
 
 ## Presupuesto y RTK
 

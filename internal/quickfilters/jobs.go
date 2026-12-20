@@ -202,9 +202,10 @@ func (j *Jobs) start(id string, e *entry, p provider, snapshot cases.IndexVersio
 		e.job.cancel()
 		e.job = nil
 	}
+	_, partitions := partitionLayout(snapshot.Events)
 	e.state = State{
 		Settings: p.Settings, Scope: j.scope(id, p), Consent: true, Phase: "idle",
-		Version: snapshot.Sources, Total: snapshot.Events, Partitions: (snapshot.Events + partitionSize - 1) / partitionSize,
+		Version: snapshot.Sources, Total: snapshot.Events, Partitions: partitions,
 	}
 	if snapshot.Events == 0 {
 		return

@@ -14,11 +14,20 @@ import (
 )
 
 const partitionSize = 4096
+const maxPartitions = 64
 const maxValues = 48
 const maxCandidates = 32 // One bit per candidate during the exact count.
 const maxSuggestions = 8
 
 var fields = []string{"action", "protocol", "dst_port"}
+
+func partitionLayout(events int64) (size, count int64) {
+	if events <= 0 {
+		return partitionSize, 0
+	}
+	size = max(partitionSize, (events-1)/maxPartitions+1)
+	return size, (events-1)/size + 1
+}
 
 type histogram struct {
 	Values  map[string]int `json:"values"`
@@ -94,6 +103,7 @@ func (p partition) proposal(filters map[string]string) (candidate, bool) {
 }
 
 func analyze(ctx context.Context, db *sql.DB, snapshot cases.IndexVersion, provider provider, update func(int64, int64) error) ([]Suggestion, error) {
+	size, count := partitionLayout(snapshot.Events)
 	p := partition{Total: snapshot.Events}
 	reset := func() {
 		p.Events, p.Fields = 0, make(map[string]*histogram, len(fields))
@@ -157,7 +167,7 @@ func analyze(ctx context.Context, db *sql.DB, snapshot cases.IndexVersion, provi
 			}
 			p.Events++
 			processed++
-			if p.Events == partitionSize || processed == snapshot.Events {
+			if int64(p.Events) == size || processed == snapshot.Events {
 				if err := flush(); err != nil {
 					return err
 				}
@@ -168,7 +178,7 @@ func analyze(ctx context.Context, db *sql.DB, snapshot cases.IndexVersion, provi
 	if err != nil {
 		return nil, err
 	}
-	if processed != p.Total || p.Events != 0 || sent != (p.Total+partitionSize-1)/partitionSize {
+	if processed != p.Total || p.Events != 0 || sent != count {
 		return nil, errors.New("cobertura incompleta del análisis IA")
 	}
 	if len(candidates) == 0 {

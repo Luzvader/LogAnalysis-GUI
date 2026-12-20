@@ -278,6 +278,8 @@ async function run() {
     const initial = p.url()
     await p.setInputFiles('#restore', file)
     await p.waitForURL((restored) => restored.href !== initial)
+    await wait('h1:text-is("Explorador")')
+    await nav('board')
     await wait('.rank')
     assert.equal(await p.locator('.rank').count(), 1)
     await nav('search')
