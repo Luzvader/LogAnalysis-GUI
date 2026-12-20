@@ -324,9 +324,56 @@ async function run() {
     await wait('#hits:text-is("1 evento")')
     await wait('tbody tr.marked')
     assert.equal(await p.isDisabled('#closeTab'), true)
+    await click('#clear')
+    await wait('#hits:text-is("3 eventos")')
+    await p.setInputFiles('#input', {
+      name: 'otra-fuente.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(['srcip,dstip,action', ...[3, 4, 5].map((x) => `192.0.2.${x},198.51.100.2,deny`)].join('\n')),
+    })
+    await wait('#hits:text-is("6 eventos")')
+    const evaluateRule = async (label, text) => {
+      await nav('rules')
+      await p.selectOption('#kind', 'yara')
+      await p.fill('#ruleName', label)
+      await p.fill('#code', `rule coincidencia { strings: $busqueda = "${text}" condition: $busqueda }`)
+      await click('#scan')
+    }
+    await evaluateRule('Regla previa', '192.0.2.1')
+    await wait('#hits:text-is("1 evento")')
+    await click('#filter')
+    await p.selectOption('#source', { label: 'mixed-source.zip' })
+    await p.selectOption('#member', { label: 'exportaciones/fortigate-trafico-principal-con-un-nombre-largo-para-probar-el-selector.csv · 2' })
+    await p.fill('#from', '2026-02-13T04:05:06')
+    await p.fill('#to', '2026-02-13T04:05:07')
+    await click('#filterApply')
+    await evaluateRule('Destino de prueba', '198.51.100.2')
+    await wait('#runTotals:text-is("Caso: 5 coincidencias · Selección: 2 coincidencias")')
+    await click('#viewSelection')
+    await wait('#hits:text-is("2 eventos")')
+    assert.equal(await p.locator('.chip:has-text("Regla previa")').count(), 0)
+    await wait('#saved:text-is("Guardado")')
+    await p.reload()
+    await wait('#hits:text-is("2 eventos")')
+    await wait('.chip:has-text("fortigate-trafico-principal")')
+    await wait('.chip:has-text("04:05:06")')
+    await click('#globalMatches')
+    await wait('#hits:text-is("5 eventos")')
+    assert.equal(await p.locator('.chip').count(), 1)
+    await click('#filter')
+    await p.selectOption('#source', { label: 'mixed-source.zip' })
+    await p.selectOption('#member', 'tablas/derivada.csv')
+    await click('#filterApply')
+    await evaluateRule('Destino de prueba', '198.51.100.2')
+    await wait('#runTotals:text-is("Caso: 5 coincidencias · Selección: 0 coincidencias")')
+    await click('#viewSelection')
+    await wait('#hits:text-is("0 eventos")')
+    await wait('.empty')
+    await click('#globalMatches')
+    await wait('#hits:text-is("5 eventos")')
     assert.deepEqual(issues, [])
     console.log(
-      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, credits, field hints, sidebar, settings, shortcuts, demo, timeline, paging, raw, detail, columns, search, charts, Sigma, YARA, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard',
+      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, credits, field hints, sidebar, settings, shortcuts, demo, timeline, paging, raw, detail, columns, search, charts, Sigma, YARA, detection scope, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard',
     )
   } catch (e) {
     await screenshot('failure')
