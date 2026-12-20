@@ -22,6 +22,7 @@ import (
 	"github.com/Luzvader/LogAnalysis-GUI/internal/assistant"
 	"github.com/Luzvader/LogAnalysis-GUI/internal/cases"
 	"github.com/Luzvader/LogAnalysis-GUI/internal/localrules"
+	"github.com/Luzvader/LogAnalysis-GUI/internal/quickfilters"
 	"github.com/Luzvader/LogAnalysis-GUI/internal/rules"
 )
 
@@ -32,9 +33,11 @@ type app struct {
 	store  cases.Store
 	secret string
 	remote bool
+	quick  *quickfilters.Jobs
 }
 
 func (a app) handler() http.Handler {
+	a.quick = quickfilters.New(a.store)
 	sub, _ := fs.Sub(assets, "web")
 	files := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,11 +84,14 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 	var in struct {
 		Name       string
 		View       cases.View
+		ViewChange *cases.ViewChange
 		Rule       cases.Rule
 		WithAuthor bool
 		Mark       cases.Mark
 		Query      cases.Query
+		Library    bool
 		AI         assistant.Request
+		Quick      quickfilters.Action
 	}
 	if op != "add" && op != "import" && op != "export" {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 3<<20))
@@ -98,13 +104,16 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		return localrules.List(), nil
 	case "list":
 		list, err := a.store.List(ctx)
-		return map[string]any{"Cases": list, "Endpoint": os.Getenv("LOGANALYSIS_AI_ENDPOINT"), "Remote": a.remote}, err
+		return map[string]any{"Cases": list, "Endpoint": interactiveEndpoint(), "Remote": a.remote, "QuickFilters": quickfilters.Enabled()}, err
 	case "new":
 		return a.store.Create(ctx, in.Name, cases.View{}, nil)
 	case "import":
 		return a.store.Import(ctx, r.Body)
 	}
 	id := r.URL.Query().Get("id")
+	if op == "quick-filters" {
+		return a.quick.Status(id)
+	}
 	db, e := a.store.Open(id)
 	if e != nil {
 		return nil, e
@@ -116,15 +125,33 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 	case "members":
 		return cases.SourceMembers(ctx, db, in.Query.Filter.Source)
 	case "save":
+		if in.ViewChange != nil {
+			return cases.SaveViewChange(ctx, db, *in.ViewChange)
+		}
 		return true, cases.Save(ctx, db, in.View)
 	case "mark":
 		return cases.SetMark(ctx, db, in.Mark)
 	case "add":
-		return cases.Add(ctx, filepath.Join(a.store.Root, id), db, r.URL.Query().Get("name"), r.Body, "")
+		source, err := cases.Add(ctx, filepath.Join(a.store.Root, id), db, r.URL.Query().Get("name"), r.Body, "")
+		if err == nil {
+			a.quick.SourcesChanged(id, db)
+		}
+		return source, err
+	case "quick-filters-consent", "quick-filters-retry", "quick-filters-apply":
+		return a.quick.Control(ctx, db, id, op, in.Quick)
 	case "search":
 		return cases.Search(ctx, db, in.Query)
 	case "summary":
 		return cases.Summarize(ctx, db, in.Query)
+	case "coverage":
+		var groups []string
+		if in.Library {
+			groups = []string{"raw"}
+			for _, rule := range localrules.List() {
+				groups = append(groups, rule.Fields...)
+			}
+		}
+		return cases.CountCoverage(ctx, db, in.Query.Filter, groups)
 	case "run":
 		match, err := rules.Compile(in.Rule.Kind, in.Rule.Source)
 		if err != nil {
@@ -136,7 +163,7 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		}
 		return map[string]any{"Count": n, "Author": rules.Authors(in.Rule.Kind, in.Rule.Source)}, nil
 	case "ai":
-		if a.remote && os.Getenv("LOGANALYSIS_AI_ENDPOINT") == "" {
+		if a.remote && interactiveEndpoint() == "" {
 			return nil, errors.New("configura LOGANALYSIS_AI_ENDPOINT en el servidor")
 		}
 		c, err := cases.Info(ctx, db, id)
@@ -144,12 +171,19 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 			return nil, err
 		}
 		q := in.Query
-		q.Charts = []string{"action", "vendor", "protocol", "src_ip", "dst_ip", "dst_port"}
+		q.Charts = []string{"action", "vendor", "protocol", "dst_port"}
+		if !in.AI.OmitIPs {
+			q.Charts = append(q.Charts, "src_ip", "dst_ip")
+		}
 		s, err := cases.Summarize(ctx, db, q)
 		if err != nil {
 			return nil, err
 		}
-		return assistant.Run(ctx, in.AI, assistant.Data{Total: s.Total, Fields: c.Fields, Counts: s.Counts})
+		data := assistant.Data{Total: s.Total, Fields: c.Fields, Counts: s.Counts}
+		if in.AI.Explain {
+			data.Undated = &s.Undated
+		}
+		return assistant.Run(ctx, in.AI, data)
 	case "export":
 		c, err := cases.Info(ctx, db, id)
 		if err != nil {
@@ -164,6 +198,14 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		return nil, nil
 	}
 	return nil, errors.New("operación desconocida")
+}
+
+func interactiveEndpoint() string {
+	ep := os.Getenv("LOGANALYSIS_AI_ENDPOINT")
+	if assistant.CheckEndpoint(ep) != nil {
+		return ""
+	}
+	return ep
 }
 
 func openURL(url string) {
@@ -194,11 +236,6 @@ func main() {
 	key := flag.String("key", "", "Clave privada PEM de HTTPS")
 	headless := flag.Bool("no-browser", false, "No abrir el navegador")
 	flag.Parse()
-	if ep := os.Getenv("LOGANALYSIS_AI_ENDPOINT"); ep != "" {
-		if err := assistant.CheckEndpoint(ep); err != nil {
-			log.Fatal(err)
-		}
-	}
 	if e = os.MkdirAll(*dir, 0700); e != nil {
 		log.Fatal(e)
 	}
@@ -222,7 +259,7 @@ func main() {
 		url += "#" + secret
 	}
 	fmt.Printf("LogAnalysis · acceso privado %s\nCasos en %s\nCtrl+C para detener el servidor.\n", url, *dir)
-	srv := &http.Server{Handler: app{cases.Store{Root: *dir}, secret, remote}.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
+	srv := &http.Server{Handler: app{store: cases.Store{Root: *dir}, secret: secret, remote: remote}.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32768}
 	if !*headless && !remote {
 		go openURL(url)
 	}

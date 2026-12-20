@@ -71,17 +71,25 @@
           <i data-icon="bot"></i><span>Asistente IA</span>
         </button>
       </header>
+      <div id="analysisTabs" hidden>
+        <div id="tabList" role="tablist" aria-label="Pestañas de análisis"></div>
+        <div class="tab-actions" role="group" aria-label="Gestionar pestañas de análisis">
+          <button type="button" class="quiet" id="newTab" aria-label="Nueva pestaña" title="Nueva pestaña"><i data-icon="plus"></i></button>
+          <button type="button" class="quiet" id="renameTab" aria-label="Renombrar pestaña activa" title="Renombrar pestaña activa"><i data-icon="edit"></i></button>
+          <button type="button" class="quiet" id="closeTab" aria-label="Cerrar pestaña activa" title="Cerrar pestaña activa"><i data-icon="close"></i></button>
+        </div>
+      </div>
       <section id="workspace"></section>
     </main>
     <section id="chat" aria-label="Asistente IA" hidden></section>
     <button id="shade" hidden aria-label="Cerrar panel lateral"></button>
     <dialog id="modal"></dialog>
     <div id="toast" role="status" hidden></div>
-    <div id="busy" hidden>
+    <dialog id="busy" aria-labelledby="process">
       <div class="processing">
         <b id="process"></b><progress id="progress"></progress><button id="abort">Cancelar</button>
       </div>
-    </div>
+    </dialog>
     <input type="file" id="input" hidden multiple /><input type="file" id="restore" accept=".zip" hidden />
   </body>
 </html>

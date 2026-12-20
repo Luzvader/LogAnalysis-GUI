@@ -175,6 +175,12 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 		t.Fatalf("rule rollback: %+v, %v", p, err)
 	}
 	view := View{Notes: "Prueba", Raw: true, Columns: []string{"src_ip", "action"}, Charts: []string{"action"}, Rules: []Rule{sigma, yara}, Filter: Filter{Source: sonic.ID, Member: "inside/data.jsonl", Rule: yara.Name, Text: "deny"}}
+	view.ActiveTab = "interior"
+	view.Tabs = []AnalysisTab{
+		{ID: "principal", Name: "Principal", Screen: "board", Columns: []string{"vendor"}, Charts: []string{}, Filter: Filter{Source: forti.ID, Rule: sigma.Name}},
+		{ID: "interior", Name: "Archivo interior", Screen: "search", Columns: view.Columns, Charts: view.Charts, Filter: view.Filter, Raw: view.Raw},
+		{ID: "ausente", Name: "Fuente ausente", Screen: "search", Filter: Filter{Source: NewID(), Member: "missing.csv"}},
+	}
 	if err := Save(ctx, db, view); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +213,9 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 	}
 	view.Filter.Source = got.Sources[2].ID
 	view.Filter.Rule = ""
+	view.Tabs[0].Filter = Filter{Source: got.Sources[0].ID}
+	view.Tabs[1].Filter = view.Filter
+	view.Tabs[2].Filter = Filter{}
 	if !reflect.DeepEqual(got.View, view) {
 		t.Fatalf("imported view = %+v, want %+v", got.View, view)
 	}
@@ -251,6 +260,10 @@ func TestWorkbookSource(t *testing.T) {
 	p, err := Search(t.Context(), db, Query{Filter: Filter{Source: src.ID, Member: "Eventos", Equals: map[string]string{"src_ip": "192.0.2.7"}}})
 	if err != nil || len(p.Rows) != 1 || p.Rows[0].Member != "Eventos" || p.Rows[0].Line != 3 || p.Rows[0].Raw != "192.0.2.7,deny" {
 		t.Fatalf("unexpected workbook page %+v, %v", p, err)
+	}
+	coverage, err := CountCoverage(t.Context(), db, Filter{Source: src.ID, Member: "Eventos"}, nil)
+	if err != nil || coverage.Total != 1 || coverage.Fields["src_ip"].NonEmpty != 1 || coverage.Fields["timestamp"].Absent != 1 {
+		t.Fatalf("workbook coverage: %+v, %v", coverage, err)
 	}
 }
 
@@ -372,7 +385,66 @@ func TestStaleRules(t *testing.T) {
 	if _, err = Search(ctx, db, Query{Filter: f}); err == nil {
 		t.Fatal("incomplete rule results")
 	}
+	change := ViewChange{Filter: &c.View.Filter, Raw: &valueChange[bool]{After: true}}
+	saved, err := SaveViewChange(ctx, db, change)
+	if err != nil || !saved.Raw || saved.Filter.Rule != "" {
+		t.Fatal(saved, err)
+	}
 	matchCount(t, db, rule, 2)
+}
+
+func TestViewChangePreservesOtherFields(t *testing.T) {
+	_, _, db := testCase(t)
+	ctx := t.Context()
+	before := View{Notes: "nota posterior a la revisión", Charts: []string{"action"}}
+	if err := Save(ctx, db, before); err != nil {
+		t.Fatal(err)
+	}
+	change := ViewChange{
+		Filter:  &Filter{Text: "selección local sin guardar", Equals: map[string]string{}},
+		Columns: &valueChange[[]string]{After: []string{"vendor"}},
+	}
+	if _, err := SaveViewChange(ctx, db, change); err == nil {
+		t.Fatal("unsaved selection accepted")
+	}
+	change.Filter.Text = ""
+	saved, err := SaveViewChange(ctx, db, change)
+	if err != nil || saved.Notes != before.Notes || !slices.Equal(saved.Charts, before.Charts) ||
+		!slices.Equal(saved.Columns, change.Columns.After) {
+		t.Fatal(saved, err)
+	}
+	if _, err := SaveViewChange(ctx, db, change); err == nil {
+		t.Fatal("stale columns accepted")
+	}
+}
+
+func TestViewChangeTargetsOnlyItsAnalysisTab(t *testing.T) {
+	_, _, db := testCase(t)
+	ctx := t.Context()
+	const other = "69f681b1-c811-4942-823d-0ca9f0e90599"
+	before := View{
+		Notes:     "nota del caso",
+		ActiveTab: other,
+		Tabs: []AnalysisTab{
+			{ID: "principal", Name: "Principal", Screen: "search", Columns: []string{"action"}},
+			{ID: other, Name: "Otra", Screen: "board", Columns: []string{"action"}},
+		},
+	}
+	if err := Save(ctx, db, before); err != nil {
+		t.Fatal(err)
+	}
+	change := ViewChange{Columns: &valueChange[[]string]{Before: []string{"action"}, After: []string{"vendor"}}}
+	if _, err := SaveViewChange(ctx, db, change); err == nil {
+		t.Fatal("cambio sin pestaña aceptado")
+	}
+	change.TabID = "principal"
+	saved, err := SaveViewChange(ctx, db, change)
+	if err != nil || saved.ActiveTab != other || saved.Notes != before.Notes ||
+		!slices.Equal(saved.Columns, before.Tabs[1].Columns) ||
+		!slices.Equal(saved.Tabs[0].Columns, change.Columns.After) ||
+		!slices.Equal(saved.Tabs[1].Columns, before.Tabs[1].Columns) {
+		t.Fatalf("cambio de pestaña = %+v, %v", saved, err)
+	}
 }
 
 func TestLabClocks(t *testing.T) {

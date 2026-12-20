@@ -313,6 +313,42 @@ header {
 #saved {
   margin-right: 8px;
 }
+#analysisTabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 5px clamp(8px, 2cqi, 26px);
+  border-bottom: 1px solid var(--line);
+  background: var(--rail-surface);
+}
+#tabList {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: auto;
+  padding: 3px;
+}
+#tabList button {
+  display: block;
+  flex: none;
+  max-width: min(220px, 42vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#tabList [aria-selected='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.tab-actions {
+  display: flex;
+  flex: none;
+}
+.tab-actions button.quiet {
+  min-width: 40px;
+  min-height: 36px;
+}
 #workspace {
   min-height: 0;
   flex: 1;
@@ -631,12 +667,17 @@ dialog {
   max-height: 92dvh;
   box-shadow: 0 10px 36px #0008;
 }
-dialog::backdrop,
-#busy {
+dialog::backdrop {
   background: #090909b3;
 }
 dialog.wide {
   width: min(720px, 94vw);
+}
+.explain-counts, .explain-value {
+  justify-content: space-between;
+}
+.explain-ai > * + * {
+  margin-top: 12px;
 }
 dialog.drawer {
   margin: 0 0 0 auto;
@@ -767,20 +808,14 @@ dialog .top {
   overflow-wrap: anywhere;
 }
 #busy {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  z-index: 6;
+  width: min(390px, 90vw);
+  padding: 28px;
+  border-radius: 10px;
 }
 .processing {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  background: var(--panel);
-  padding: 28px;
-  border-radius: 10px;
-  max-width: 90vw;
   overflow-wrap: anywhere;
 }
 progress {

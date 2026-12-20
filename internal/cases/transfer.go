@@ -114,11 +114,13 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 	}
 	v := m.Case.View
 	// Imported rules remain inert until the analyst explicitly runs them.
-	v.Filter.Rule = ""
-	old := v.Filter.Source
-	v.Filter.Source = ""
+	filters := v.filters()
+	for _, filter := range filters {
+		filter.Rule = ""
+	}
 	return s.Create(ctx, m.Case.Name, v, func(dir string, db *sql.DB) error {
 		remaining := uint64(maxBytes)
+		sources := make(map[string]string, len(m.Case.Sources))
 		for _, src := range m.Case.Sources {
 			key := "sources/" + src.ID
 			file := entries[key]
@@ -136,12 +138,13 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 			if err != nil {
 				return err
 			}
-			if old == src.ID {
-				v.Filter.Source = added.ID
-			}
+			sources[src.ID] = added.ID
 		}
-		if v.Filter.Source == "" {
-			v.Filter.Member = ""
+		for _, filter := range filters {
+			filter.Source = sources[filter.Source]
+			if filter.Source == "" {
+				filter.Member = ""
+			}
 		}
 		if m.Version == 2 {
 			if err := importMarks(ctx, db, marks, m.Case.MarkCount); err != nil {

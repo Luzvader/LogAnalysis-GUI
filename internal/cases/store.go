@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 )
@@ -38,6 +40,14 @@ type View struct {
 	Filter          Filter
 	Rules           []Rule
 	Raw             bool
+	Tabs            []AnalysisTab `json:",omitempty"`
+	ActiveTab       string        `json:",omitempty"`
+}
+type AnalysisTab struct {
+	ID, Name, Screen string
+	Columns, Charts  []string
+	Filter           Filter
+	Raw              bool
 }
 type Rule struct {
 	Name, Kind, Source string
@@ -45,17 +55,29 @@ type Rule struct {
 }
 
 var validID = regexp.MustCompile("^[a-z2-7]{26}$")
+var validTabID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func NewID() string { return strings.ToLower(rand.Text()) }
 
 type Store struct{ Root string }
 
-func (s Store) Open(id string) (*sql.DB, error) {
+func (s Store) indexPath(id string) (string, error) {
 	if !validID.MatchString(id) {
-		return nil, errors.New("identificador de caso inválido")
+		return "", errors.New("identificador de caso inválido")
 	}
 	p := filepath.Join(s.Root, id, "index.db")
-	if _, err := os.Stat(p); err != nil {
+	_, err := os.Stat(p)
+	return p, err
+}
+
+func (s Store) CheckCase(id string) error {
+	_, err := s.indexPath(id)
+	return err
+}
+
+func (s Store) Open(id string) (*sql.DB, error) {
+	p, err := s.indexPath(id)
+	if err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", filepath.ToSlash(p)+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-16384)")
@@ -100,7 +122,7 @@ func (s Store) Create(ctx context.Context, name string, view View, load func(str
 	if err != nil {
 		return "", err
 	}
-	buf, err := json.Marshal(view)
+	buf, err := encodeView(view)
 	if err != nil {
 		return "", err
 	}
@@ -155,12 +177,21 @@ func Info(ctx context.Context, db *sql.DB, id string) (c Case, err error) {
 	if err = rows.Err(); err != nil {
 		return
 	}
-	if c.View.Filter.Rule != "" {
-		if err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM runs WHERE rule=? AND upto=?)", c.View.Filter.Rule, c.Total).Scan(&c.StaleRule); err != nil {
-			return
+	stale := make(map[string]bool)
+	for _, filter := range c.View.filters() {
+		if filter.Rule == "" {
+			continue
 		}
-		if c.StaleRule {
-			c.View.Filter.Rule = ""
+		missing, checked := stale[filter.Rule]
+		if !checked {
+			if err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM runs WHERE rule=? AND upto=?)", filter.Rule, c.Total).Scan(&missing); err != nil {
+				return
+			}
+			stale[filter.Rule] = missing
+		}
+		if missing {
+			c.StaleRule = true
+			filter.Rule = ""
 		}
 	}
 	rows, err = tx.QueryContext(ctx, "SELECT name FROM fields ORDER BY name")
@@ -178,16 +209,53 @@ func Info(ctx context.Context, db *sql.DB, id string) (c Case, err error) {
 	return c, rows.Err()
 }
 
-func Save(ctx context.Context, db *sql.DB, v View) error {
-	if len(v.Columns) > maxFields || len(v.Charts) > 12 || len(v.Filter.Equals) > 64 || v.Filter.From < -62135596800 || v.Filter.To < -62135596800 || v.Filter.From > 253402300799 || v.Filter.To > 253402300799 {
-		return errors.New("vista fuera de los límites permitidos")
+func (v *View) filters() []*Filter {
+	filters := make([]*Filter, 0, len(v.Tabs)+1)
+	filters = append(filters, &v.Filter)
+	for i := range v.Tabs {
+		filters = append(filters, &v.Tabs[i].Filter)
+	}
+	return filters
+}
+
+func validAnalysis(columns, charts []string, f Filter) bool {
+	return len(columns) <= maxFields && len(charts) <= 12 && len(f.Equals) <= 64 &&
+		f.From >= -62135596800 && f.To >= -62135596800 && f.From <= 253402300799 && f.To <= 253402300799
+}
+
+func encodeView(v View) ([]byte, error) {
+	if len(v.Tabs) > 32 || !validAnalysis(v.Columns, v.Charts, v.Filter) {
+		return nil, errors.New("vista fuera de los límites permitidos")
+	}
+	seen := make(map[string]bool, len(v.Tabs))
+	for _, tab := range v.Tabs {
+		if !validTabID.MatchString(tab.ID) || seen[tab.ID] || tab.Name == "" || tab.Name != strings.TrimSpace(tab.Name) ||
+			utf8.RuneCountInString(tab.Name) > 60 || strings.ContainsFunc(tab.Name, unicode.IsControl) ||
+			(tab.Screen != "search" && tab.Screen != "board") || !validAnalysis(tab.Columns, tab.Charts, tab.Filter) {
+			return nil, errors.New("pestaña de análisis no válida")
+		}
+		seen[tab.ID] = true
+		if tab.ID == v.ActiveTab {
+			v.Columns, v.Charts, v.Filter, v.Raw = tab.Columns, tab.Charts, tab.Filter, tab.Raw
+		}
+	}
+	if (len(v.Tabs) != 0 || v.ActiveTab != "") && !seen[v.ActiveTab] {
+		return nil, errors.New("pestaña activa no válida")
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(data) > 2<<20 {
-		return fmt.Errorf("vista demasiado grande")
+		return nil, fmt.Errorf("vista demasiado grande")
+	}
+	return data, nil
+}
+
+func Save(ctx context.Context, db *sql.DB, v View) error {
+	data, err := encodeView(v)
+	if err != nil {
+		return err
 	}
 	_, err = db.ExecContext(ctx, "UPDATE info SET view=?", data)
 	return err

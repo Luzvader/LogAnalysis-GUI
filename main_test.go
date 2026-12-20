@@ -34,7 +34,7 @@ func TestWebCase(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, p := range []string{"list", "new", "add", "import", "info", "members", "search", "save", "run", "summary", "ai", "export"} {
+	for _, p := range []string{"list", "new", "add", "import", "info", "members", "search", "save", "run", "summary", "coverage", "ai", "export"} {
 		call(p, "{}", "", 401)
 	}
 	var id string
@@ -58,6 +58,12 @@ func TestWebCase(t *testing.T) {
 	f := `{"Query":{"filter":{"Rule":"denied"}}}`
 	if !strings.Contains(call("summary"+sid, f, srv.secret, 200), `"Total":1`) {
 		t.Fatal("summary")
+	}
+	var coverage cases.Coverage
+	got := call("coverage"+sid, `{"Library":true,"Query":{"After":200,"Filter":{"Rule":"denied"}}}`, srv.secret, 200)
+	if err := json.Unmarshal([]byte(got), &coverage); err != nil || coverage.Total != 1 ||
+		coverage.Fields["action|blocked"].NonEmpty != 1 || coverage.Fields["query"].Absent != 1 {
+		t.Fatalf("coverage: %s (%v)", got, err)
 	}
 	if p := call("search"+sid, f, srv.secret, 200); !strings.Contains(p, "192.0.2.1") || strings.Contains(p, "192.0.2.2") {
 		t.Fatal(p)
