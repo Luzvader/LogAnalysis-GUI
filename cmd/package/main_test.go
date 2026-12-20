@@ -19,8 +19,9 @@ import (
 func TestPackage(t *testing.T) {
 	root := t.TempDir()
 	docs := map[string][]byte{
+		"README.md":           []byte("# LogAnalysis\n\n## Inicio rápido\n"),
 		"docs/INSTALACION.md": []byte("# Instalación\r\nGuía de prueba.\r\n"),
-		"CTFs/README.md":      []byte("# Retos\n"),
+		"CTFs/README.md":      []byte("# Retos\n\n[Inicio rápido](../README.md#inicio-rápido)\n"),
 		"CTFs/lab/notas.txt":  []byte("Ejemplo sintético\n"),
 	}
 	for name, content := range docs {
