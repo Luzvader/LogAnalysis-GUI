@@ -397,6 +397,10 @@ header {
   padding: 14px 18px 11px;
   min-height: 148px;
 }
+.chart.undated {
+  min-height: 0;
+  color: var(--muted);
+}
 .chart .row {
   margin-bottom: 10px;
 }

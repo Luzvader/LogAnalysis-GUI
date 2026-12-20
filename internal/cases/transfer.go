@@ -140,6 +140,9 @@ func (s Store) Import(ctx context.Context, r io.Reader) (string, error) {
 				v.Filter.Source = added.ID
 			}
 		}
+		if v.Filter.Source == "" {
+			v.Filter.Member = ""
+		}
 		if m.Version == 2 {
 			if err := importMarks(ctx, db, marks, m.Case.MarkCount); err != nil {
 				return err

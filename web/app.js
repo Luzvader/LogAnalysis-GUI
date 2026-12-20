@@ -180,6 +180,7 @@ function sidebar() {
   const active = screen === 'search' && v?.Filter.Marked ? 'saved' : screen
   $('#bread').textContent = c?.Name || 'Inicio'
   $('#caseName').textContent = c?.Name || 'Seleccionar caso'
+  $('#cases').setAttribute('aria-label', c ? 'Casos · ' + c.Name : 'Seleccionar caso')
   const nav = (keys) =>
     keys
       .map(
@@ -431,7 +432,10 @@ function chips() {
       },
     ])
   if (f.Text) items.push(['Texto · ' + f.Text, () => (f.Text = '')])
-  if (f.Source) items.push(['Fuente · ' + src(f.Source), () => (f.Source = '')])
+  if (f.Source) items.push([
+    'Fuente · ' + src(f.Source) + (f.Member ? ' / ' + f.Member : ''),
+    () => { f.Source = f.Member = '' },
+  ])
   if (f.Rule) items.push(['Regla · ' + f.Rule + ruleCredit(), () => (f.Rule = '')])
   if (f.From || f.To)
     items.push([
@@ -508,9 +512,31 @@ function filterDialog() {
   const f = v.Filter
   dialog(
     'Filtrar eventos',
-    `<label>Fuente<select id="source"><option value="">Todas las fuentes</option>${c.Sources.map((x) => `<option value="${x.ID}" ${x.ID === f.Source ? 'selected' : ''}>${esc(x.Name)}</option>`).join('')}</select></label><div class="actions"><label>Desde · UTC<input type="datetime-local" step="1" id="from" value="${f.From ? utc(f.From).replace(' ', 'T') : ''}"></label><label>Hasta · UTC<input type="datetime-local" step="1" id="to" value="${f.To ? utc(f.To).replace(' ', 'T') : ''}"></label></div><label>Campo<select id="field"><option value="">Sin filtro adicional</option>${options(c.Fields)}</select></label><label>Valor exacto<input id="value" autocomplete="off"></label><button class="primary" id="filterApply">Aplicar filtro</button>`,
+    `<label>Fuente<select id="source"><option value="">Todas las fuentes</option>${c.Sources.map((x) => `<option value="${x.ID}" ${x.ID === f.Source ? 'selected' : ''}>${esc(x.Name)}</option>`).join('')}</select></label><label hidden>Archivo interno u hoja<select id="member"></select></label><div class="actions"><label>Desde · UTC<input type="datetime-local" step="1" id="from" value="${f.From ? utc(f.From).replace(' ', 'T') : ''}"></label><label>Hasta · UTC<input type="datetime-local" step="1" id="to" value="${f.To ? utc(f.To).replace(' ', 'T') : ''}"></label></div><label>Campo<select id="field"><option value="">Sin filtro adicional</option>${options(c.Fields)}</select></label><label>Valor exacto<input id="value" autocomplete="off"></label><button class="primary" id="filterApply">Aplicar filtro</button>`,
   )
-  $('#filterApply').onclick = () => {
+  const source = $('#source'), member = $('#member'), apply = $('#filterApply')
+  let memberLoad
+  source.onchange = async () => {
+    memberLoad?.abort()
+    const request = new AbortController()
+    memberLoad = request
+    member.parentElement.hidden = true
+    member.replaceChildren(new Option('Todos', ''))
+    apply.disabled = !!source.value
+    if (!source.value) return
+    const id = source.value
+    try {
+      const members = await api('members', { Query: { Filter: { Source: id } } }, request.signal)
+      if (request.signal.aborted || !source.isConnected) return
+      for (const { Name, Count } of members) member.add(new Option(Name + ' · ' + num(Count), Name))
+      if (id === f.Source && members.some((m) => m.Name === f.Member)) member.value = f.Member
+      member.parentElement.hidden = !members.length
+    } finally {
+      if (!request.signal.aborted) apply.disabled = false
+    }
+  }
+  source.onchange()
+  apply.onclick = () => {
     const t = (sel) => ($(sel).value ? Date.parse($(sel).value + 'Z') / 1000 : 0)
     const From = t('#from'),
       To = t('#to')
@@ -518,7 +544,7 @@ function filterDialog() {
       $('.error').textContent = 'Revisa el intervalo.'
       return
     }
-    Object.assign(f, { Source: $('#source').value, From, To })
+    Object.assign(f, { Source: source.value, Member: member.value, From, To })
     if ($('#field').value) filter($('#field').value, $('#value').value)
     else refresh()
   }
@@ -527,7 +553,12 @@ function timeline(s) {
   $('#hits').textContent = num(s.Total) + (s.Total === 1 ? ' evento' : ' eventos')
   const peak = Math.max(...s.Bins)
   if (!peak) {
-    $('#timeline').hidden = true
+    const chart = $('#timeline')
+    chart.hidden = !s.Undated
+    if (s.Undated) {
+      chart.textContent = s.Undated === 1 ? '1 evento sin fecha utilizable.' : num(s.Undated) + ' eventos sin fecha utilizable.'
+      chart.classList.add('undated')
+    }
     return
   }
   const a = s.Start,
@@ -993,17 +1024,24 @@ function chatContext() {
 function syncPanels() {
   const menu = document.body.classList.contains('menu-open')
   const chat = !$('#chat').hidden
+  const menuOverlay = menu && narrow.matches
+  const chatOverlay = chat && overlay.matches
   $('#toggleMenu').setAttribute('aria-expanded', menu)
   $('#toggleChat').setAttribute('aria-expanded', chat)
-  $('#shade').hidden = !((menu && narrow.matches) || (chat && overlay.matches))
+  $('#shade').hidden = !(menuOverlay || chatOverlay)
+  $('main').inert = menuOverlay || chatOverlay
+  $('#rail').inert = chatOverlay
   document.body.classList.toggle('chat-open', chat)
 }
 function setMenu(open) {
+  const returnFocus = !open && narrow.matches && $('#rail').contains(document.activeElement)
   if (narrow.matches && open) $('#chat').hidden = true
   document.body.classList.toggle('menu-open', open)
   if (!narrow.matches) localStorage.setItem('menu', open ? 'open' : 'compact')
   if (!open) $$('#rail details').forEach((el) => (el.open = true))
   syncPanels()
+  if (open && narrow.matches) $('#cases').focus()
+  if (returnFocus) $('#toggleMenu').focus()
 }
 function setChat(open) {
   if (open && !c?.Total) return

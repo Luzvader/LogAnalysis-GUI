@@ -16,8 +16,31 @@ type Filter struct {
 	Marked             bool
 	Category           string
 	Text, Source, Rule string
+	Member             string `json:",omitempty"`
 	Equals             map[string]string
 	From, To           int64
+}
+
+type Member struct {
+	Name  string
+	Count int64
+}
+
+func SourceMembers(ctx context.Context, db *sql.DB, source string) ([]Member, error) {
+	rows, err := db.QueryContext(ctx, "SELECT member,SUM(n) FROM blocks WHERE source=? AND member<>'' GROUP BY member ORDER BY member", source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := []Member{}
+	for rows.Next() {
+		var m Member
+		if err := rows.Scan(&m.Name, &m.Count); err != nil {
+			return nil, err
+		}
+		members = append(members, m)
+	}
+	return members, rows.Err()
 }
 
 type Query struct {
@@ -141,6 +164,10 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 	if f.Source != "" {
 		query += " AND source=?"
 		args = append(args, f.Source)
+	}
+	if f.Member != "" {
+		query += " AND member=?"
+		args = append(args, f.Member)
 	}
 	if f.From != 0 {
 		query += " AND hi>=?"
@@ -272,7 +299,9 @@ func Summarize(ctx context.Context, db *sql.DB, q Query) (s Summary, err error) 
 	defer tx.Rollback()
 	q.After = 0
 	var hi int64
-	if err = tx.QueryRowContext(ctx, "SELECT coalesce(min(nullif(lo,0)),0),coalesce(max(hi),0) FROM blocks").Scan(&s.Start, &hi); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(min(nullif(lo,0)),0),coalesce(max(hi),0)
+		FROM blocks WHERE (?='' OR source=?) AND (?='' OR member=?)`,
+		q.Filter.Source, q.Filter.Source, q.Filter.Member, q.Filter.Member).Scan(&s.Start, &hi); err != nil {
 		return
 	}
 	if q.Filter.From != 0 {

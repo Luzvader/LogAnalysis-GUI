@@ -99,6 +99,10 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 	check := addFile(t, dir, db, "check.csv.gz", compressed.String(), 1)
 	zipped := archive(t, map[string]string{"inside/data.jsonl": jsonRow})
 	sonic := addFile(t, dir, db, "fw.zip", zipped, 1)
+	members, err := SourceMembers(ctx, db, sonic.ID)
+	if err != nil || !slices.Equal(members, []Member{{Name: "inside/data.jsonl", Count: 1}}) {
+		t.Fatalf("archive members = %+v, %v", members, err)
+	}
 	page, err := Search(ctx, db, Query{})
 	if err != nil || len(page.Rows) != 4 || page.More {
 		t.Fatalf("search = %+v, %v", page, err)
@@ -135,6 +139,8 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 		{Filter{Text: "CAFÉ"}, 1},
 		{Filter{Text: "DeNy", Source: forti.ID, Equals: map[string]string{"src_ip": "192.0.2.7"}, From: when, To: when}, 1},
 		{Filter{Text: "deny", Source: check.ID, Equals: map[string]string{"src_ip": "192.0.2.7"}}, 0},
+		{Filter{Source: sonic.ID, Member: "inside/data.jsonl"}, 1},
+		{Filter{Source: forti.ID, Member: "inside/data.jsonl"}, 0},
 	} {
 		q := Query{Filter: tc.f, Charts: []string{"src_ip"}}
 		p, err := Search(ctx, db, q)
@@ -168,7 +174,7 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 	if err != nil || len(p.Rows) != 3 || p.Rows[1].ID != 3 {
 		t.Fatalf("rule rollback: %+v, %v", p, err)
 	}
-	view := View{Notes: "Prueba", Raw: true, Columns: []string{"src_ip", "action"}, Charts: []string{"action"}, Rules: []Rule{sigma, yara}, Filter: Filter{Source: forti.ID, Rule: sigma.Name, Text: "deny"}}
+	view := View{Notes: "Prueba", Raw: true, Columns: []string{"src_ip", "action"}, Charts: []string{"action"}, Rules: []Rule{sigma, yara}, Filter: Filter{Source: sonic.ID, Member: "inside/data.jsonl", Rule: yara.Name, Text: "deny"}}
 	if err := Save(ctx, db, view); err != nil {
 		t.Fatal(err)
 	}
@@ -199,10 +205,14 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 			t.Fatalf("imported source %+v vs %+v", src, old)
 		}
 	}
-	view.Filter.Source = got.Sources[0].ID
+	view.Filter.Source = got.Sources[2].ID
 	view.Filter.Rule = ""
 	if !reflect.DeepEqual(got.View, view) {
 		t.Fatalf("imported view = %+v, want %+v", got.View, view)
+	}
+	restored, err := Summarize(ctx, other, Query{Filter: got.View.Filter})
+	if err != nil || restored.Total != 1 {
+		t.Fatalf("restored archive filter: %+v, %v", restored, err)
 	}
 	p, err = Search(ctx, other, filtered)
 	if err != nil || len(p.Rows) != 0 {
@@ -234,7 +244,11 @@ func TestWorkbookSource(t *testing.T) {
 		</sheetData></worksheet>`,
 	})
 	src := addFile(t, filepath.Join(store.Root, id), db, "firewall.xlsx", xlsx, 1)
-	p, err := Search(t.Context(), db, Query{Filter: Filter{Source: src.ID, Equals: map[string]string{"src_ip": "192.0.2.7"}}})
+	members, err := SourceMembers(t.Context(), db, src.ID)
+	if err != nil || !slices.Equal(members, []Member{{Name: "Eventos", Count: 1}}) {
+		t.Fatalf("workbook sheets = %+v, %v", members, err)
+	}
+	p, err := Search(t.Context(), db, Query{Filter: Filter{Source: src.ID, Member: "Eventos", Equals: map[string]string{"src_ip": "192.0.2.7"}}})
 	if err != nil || len(p.Rows) != 1 || p.Rows[0].Member != "Eventos" || p.Rows[0].Line != 3 || p.Rows[0].Raw != "192.0.2.7,deny" {
 		t.Fatalf("unexpected workbook page %+v, %v", p, err)
 	}
