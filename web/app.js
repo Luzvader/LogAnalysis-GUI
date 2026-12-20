@@ -2,7 +2,8 @@
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)]
 const work = $('#workspace'),
-  modal = $('#modal')
+  modal = $('#modal'),
+  processing = $('#busy')
 const icons = {
   menu: 'M3 5h18v14H3zM10 5v14',
   saved: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
@@ -11,6 +12,7 @@ const icons = {
   folder: 'M3 19V5h6l2 3h10v11z',
   down: 'm6 9 6 6 6-6',
   plus: 'M12 5v14M5 12h14',
+  edit: 'M4 20h4L20 8l-4-4L4 16v4m9-13 4 4',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   share: 'M12 15V3m-5 5 5-5 5 5M4 13v7h16v-7',
   board: 'M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z',
@@ -57,9 +59,13 @@ let catalog = {},
   busy,
   notice,
   saveTimer,
+  saveFailed = false,
+  opening = 0,
+  markRevision = 0,
   historyAI = [],
   library,
   lastSave = Promise.resolve()
+const pendingMarks = new Map()
 const routes = {
   search: ['Explorador', 'search'],
   board: ['Paneles', 'board'],
@@ -120,11 +126,15 @@ modal.onclick = (e) => {
 }
 function loading(label) {
   $('#process').textContent = label
-  $('#busy').hidden = false
   $('#progress').removeAttribute('value')
   busy = new AbortController()
   $('#abort').onclick = () => busy.abort()
+  processing.showModal()
   return busy.signal
+}
+processing.oncancel = (e) => {
+  e.preventDefault()
+  busy.abort()
 }
 async function loadList() {
   catalog = await api('list')
@@ -158,20 +168,61 @@ async function start() {
 modal.oncancel = (e) => {
   if ($('#login')) e.preventDefault()
 }
-async function save() {
+const activeTab = () => v.Tabs.find((tab) => tab.ID === v.ActiveTab)
+
+function rememberTab() {
+  const { Filter, Columns, Charts, Raw } = v
+  const tab = activeTab()
+  Object.assign(tab, { Filter, Columns, Raw })
+  if (c.Fields.length || tab.Charts) tab.Charts = Charts
+}
+
+function confirmUnsaved(e) {
+  e.preventDefault()
+  e.returnValue = true
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && saveTimer) save()
+})
+
+function save() {
   clearTimeout(saveTimer)
   saveTimer = undefined
   if (!c) return
+  rememberTab()
   const id = c.ID,
     snapshot = structuredClone(v)
+  window.addEventListener('beforeunload', confirmUnsaved)
   $('#saved').textContent = 'Guardando…'
-  lastSave = lastSave.catch(() => {}).then(() => api('save', { View: snapshot }, undefined, id))
-  try {
-    await lastSave
-    if (c?.ID === id) $('#saved').textContent = 'Guardado'
-  } catch (e) {
-    $('#saved').textContent = 'Error al guardar'
-    throw e
+  const job = lastSave.catch(() => {}).then(() => api('save', { View: snapshot }, undefined, id)).then(
+    () => {
+      if (lastSave !== job || c?.ID !== id) return
+      saveFailed = false
+      if (!saveTimer) {
+        window.removeEventListener('beforeunload', confirmUnsaved)
+        $('#saved').textContent = 'Guardado'
+      }
+    },
+    (e) => {
+      if (lastSave === job && c?.ID === id) {
+        saveFailed = true
+        $('#saved').textContent = 'Error al guardar'
+        throw e
+      }
+    },
+  )
+  lastSave = job
+  return job
+}
+
+async function flushSave() {
+  if (!c) return
+  for (;;) {
+    if (saveTimer || saveFailed) save()
+    const pending = lastSave
+    await Promise.all([pending, pendingMarks.get(c.ID)?.catch(() => {})])
+    if (pending === lastSave && !saveTimer && !pendingMarks.has(c.ID)) return
   }
 }
 function sidebar() {
@@ -209,8 +260,18 @@ function sidebar() {
     : ''
 }
 async function openCase(id) {
-  if (c && saveTimer) await save()
-  const data = await api('info', {}, undefined, id)
+  const turn = ++opening
+  let data
+  for (;;) {
+    await flushSave()
+    if (turn !== opening) return false
+    const pending = lastSave, marks = markRevision
+    data = await api('info', {}, undefined, id)
+    if (turn !== opening) return false
+    await flushSave()
+    if (turn !== opening) return false
+    if (c?.ID !== id || (pending === lastSave && marks === markRevision)) break
+  }
   if (c?.ID !== id) {
     historyAI = []
     setChat(false)
@@ -219,26 +280,116 @@ async function openCase(id) {
   c = data
   v = c.View
   if (c.StaleRule)
-    toast('Hay fuentes nuevas. Se quitó el filtro de detección hasta que vuelvas a ejecutar la regla.')
+    toast('Se quitaron filtros de detección sin resultados vigentes. Vuelve a ejecutar las reglas para usarlos.')
   c.Sources ??= []
   c.Fields ??= []
-  v.Filter ??= {}
+  if (!v.Tabs?.length) {
+    const { Filter, Columns, Charts, Raw } = v
+    v.ActiveTab = 'principal'
+    v.Tabs = [{ ID: v.ActiveTab, Name: 'Principal', Screen: 'search', Filter, Columns, Charts: Charts?.length ? Charts : undefined, Raw }]
+  }
+  v.Rules ??= []
+  const tab = activeTab()
+  loadTab(tab)
+  renderTabs()
+  history.replaceState(null, '', '?case=' + id)
+  $('#saved').textContent = 'Guardado'
+  navigate(tab.Screen)
+  return true
+}
+
+function loadTab(tab) {
+  v.ActiveTab = tab.ID
+  v.Filter = tab.Filter || {}
   v.Filter.Equals ??= {}
-  v.Columns = (v.Columns || []).filter((k) => c.Fields.includes(k))
+  v.Raw = !!tab.Raw
+  v.Columns = (tab.Columns || []).filter((k) => c.Fields.includes(k))
   if (!v.Columns.length) {
     v.Columns = selected()
     if (v.Columns.length < 4) v.Columns = [...new Set([...v.Columns, ...c.Fields])].slice(0, 7)
   }
-  v.Charts = v.Charts?.length
-    ? v.Charts
-    : ['action', 'vendor', 'src_ip', 'dst_port'].filter((k) => c.Fields.includes(k))
-  v.Rules ??= []
-  history.replaceState(null, '', '?case=' + id)
-  $('#saved').textContent = 'Guardado'
-  navigate('search')
+  v.Charts = tab.Charts ?? ['action', 'vendor', 'src_ip', 'dst_port'].filter((k) => c.Fields.includes(k))
 }
-function navigate(next) {
-  if (screen === 'notes' && saveTimer) save()
+
+function renderTabs() {
+  $('#analysisTabs').hidden = false
+  const list = $('#tabList')
+  list.innerHTML = v.Tabs.map((tab) => {
+    const selected = tab.ID === v.ActiveTab
+    return `<button type="button" role="tab" id="analysis-${tab.ID}" aria-controls="workspace" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${esc(tab.Name)}">${esc(tab.Name)}</button>`
+  }).join('')
+  for (const [i, button] of [...list.children].entries()) {
+    button.onclick = () => {
+      if (v.Tabs[i].ID !== v.ActiveTab) switchTab(v.Tabs[i])
+      else if (screen !== activeTab().Screen) navigate(activeTab().Screen)
+    }
+    button.onkeydown = (e) => {
+      const count = v.Tabs.length
+      const index = { ArrowLeft: (i + count - 1) % count, ArrowRight: (i + 1) % count, Home: 0, End: count - 1 }[e.key]
+      if (index === undefined || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      e.preventDefault()
+      list.children[index].click()
+    }
+  }
+  $('#newTab').disabled = v.Tabs.length >= 32
+  $('#closeTab').disabled = v.Tabs.length === 1
+  list.querySelector('[aria-selected="true"]').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+function switchTab(tab, close = false) {
+  if (close) v.Tabs.splice(v.Tabs.indexOf(activeTab()), 1)
+  else rememberTab()
+  loadTab(tab)
+  renderTabs()
+  navigate(tab.Screen, true)
+  $('#tabList [aria-selected="true"]').focus()
+}
+
+function nameTab(tab) {
+  dialog(tab ? 'Renombrar pestaña' : 'Nueva pestaña',
+    `<form id="tabForm" class="stack"><label>Nombre de la pestaña<input id="tabName" value="${esc(tab?.Name || 'Análisis ' + (v.Tabs.length + 1))}" required maxlength="120" autofocus></label><button class="primary">Guardar</button></form>`)
+  $('#tabName').select()
+  $('#tabForm').onsubmit = (e) => {
+    e.preventDefault()
+    const Name = $('#tabName').value.trim()
+    if (!Name || [...Name].length > 60 || /\p{Cc}/u.test(Name)) {
+      $('.error').textContent = 'Escribe un nombre de hasta 60 caracteres sin caracteres de control.'
+      return
+    }
+    modal.close()
+    if (tab) {
+      tab.Name = Name
+      renderTabs()
+      save()
+      $('#tabList [aria-selected="true"]').focus()
+    } else {
+      const created = { ID: crypto.randomUUID(), Name, Screen: 'search' }
+      v.Tabs.push(created)
+      switchTab(created)
+    }
+  }
+}
+$('#newTab').onclick = () => nameTab()
+$('#renameTab').onclick = () => nameTab(activeTab())
+$('#closeTab').onclick = () => {
+  const i = v.Tabs.indexOf(activeTab())
+  if (v.Tabs.length > 1) switchTab(v.Tabs[i + 1] || v.Tabs[i - 1], true)
+}
+
+function navigate(next, persist = false) {
+  const tab = activeTab(), analysis = next === 'search' || next === 'board'
+  if (analysis && tab.Screen !== next) {
+    tab.Screen = next
+    persist = true
+  }
+  if (persist || (screen === 'notes' && saveTimer)) save()
+  if (analysis) {
+    work.setAttribute('role', 'tabpanel')
+    work.setAttribute('aria-labelledby', 'analysis-' + tab.ID)
+  } else {
+    work.removeAttribute('role')
+    work.removeAttribute('aria-labelledby')
+  }
   screen = next
   serial++
   controller?.abort()
@@ -298,7 +449,7 @@ function create() {
 }
 async function demo() {
   const id = await api('new', { Name: 'Laboratorio · Datos sintéticos' })
-  await openCase(id)
+  if (!(await openCase(id))) return
   const lines = []
   for (let i = 0; i < 96; i++) {
     const count = Math.floor(
@@ -316,12 +467,12 @@ async function demo() {
   lines[4] += ' url="stratum+tcp://pool.example.invalid:443"'
   await upload([new File([lines.join('\n')], 'firewall-demo.log')], false)
 }
-function sendFile(file, restore, signal) {
+function sendFile(file, restore, signal, id) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open(
       'POST',
-      restore ? '/api/import' : '/api/add?id=' + c.ID + '&name=' + encodeURIComponent(file.name),
+      restore ? '/api/import' : '/api/add?id=' + id + '&name=' + encodeURIComponent(file.name),
     )
     xhr.setRequestHeader('Authorization', 'Bearer ' + key)
     xhr.upload.onprogress = (e) => {
@@ -341,20 +492,22 @@ function sendFile(file, restore, signal) {
 }
 async function upload(files, restore) {
   if (!files.length) return
-  if (c) await save()
-  let id = c?.ID
+  const origin = c, turn = opening
+  let id = origin?.ID
+  await flushSave()
+  if (origin !== c || turn !== opening) return
   try {
     for (const file of files) {
       const signal = loading('Copiando ' + file.name + '…')
-      const result = await sendFile(file, restore, signal)
+      const result = await sendFile(file, restore, signal, id)
       if (restore) {
         id = result
         toast('Caso importado. Las reglas se conservan sin ejecutar.')
       }
     }
   } finally {
-    $('#busy').hidden = true
-    if (id) await openCase(id)
+    processing.close()
+    if (id && origin === c && turn === opening) await openCase(id)
   }
 }
 $('#upload').onclick = () => $('#input').click()
@@ -375,10 +528,11 @@ work.ondrop = (e) => {
   if (c) upload(Array.from(e.dataTransfer.files), false)
 }
 $('#export').onclick = async () => {
-  await save()
+  const id = c.ID
+  await flushSave()
   const f = document.createElement('form')
   f.method = 'POST'
-  f.action = '/api/export?id=' + c.ID
+  f.action = '/api/export?id=' + id
   const el = document.createElement('input')
   el.name = 'key'
   el.type = 'hidden'
@@ -433,8 +587,7 @@ function chips() {
 }
 function refresh(to = screen) {
   modal.close()
-  save()
-  navigate(to)
+  navigate(to, true)
 }
 function filter(k, value) {
   v.Filter.Equals = { ...v.Filter.Equals, [k]: value }
@@ -470,8 +623,12 @@ function pick(prop, title) {
     show()
   }
   $('#apply').onclick = () => {
-    if (!picked.size || (prop === 'Charts' && picked.size > 12)) {
-      $('.error').textContent = 'Selecciona al menos un campo y hasta 12 gráficos.'
+    if (prop === 'Columns' && !picked.size) {
+      $('.error').textContent = 'Selecciona al menos una columna.'
+      return
+    }
+    if (prop === 'Charts' && picked.size > 12) {
+      $('.error').textContent = 'Selecciona hasta 12 gráficos.'
       return
     }
     v[prop] = [...picked]
@@ -625,16 +782,27 @@ function explore() {
     after = [0],
     offset = [0]
   async function onMark(r, details) {
-    const id = c.ID
-    const result = await api('mark', { Mark: { ID: r.ID, ...details } }, undefined, id)
+    const id = c.ID, annotation = $('#annotation')
+    const pending = (pendingMarks.get(id) || Promise.resolve()).catch(() => {}).then(
+      () => api('mark', { Mark: { ID: r.ID, ...details } }, undefined, id),
+    )
+    pendingMarks.set(id, pending)
+    let result
+    try {
+      result = await pending
+    } finally {
+      if (pendingMarks.get(id) === pending) pendingMarks.delete(id)
+    }
     if (c.ID !== id) return
+    markRevision++
     Object.assign(c, result)
+    if (annotation && annotation === $('#annotation')) modal.close()
     if (turn !== serial) {
-      sidebar()
+      if (screen === 'search' || screen === 'board') navigate(screen)
+      else sidebar()
       return
     }
     r.Mark = details
-    if (modal.open) modal.close()
     $('#markedCount').textContent = num(c.MarkCount)
     if (marked) {
       navigate('search')
@@ -750,6 +918,7 @@ function notes() {
   $('#notes').value = v.Notes || ''
   $('#notes').oninput = (e) => {
     v.Notes = e.target.value
+    window.addEventListener('beforeunload', confirmUnsaved)
     $('#saved').textContent = 'Cambios pendientes'
     clearTimeout(saveTimer)
     saveTimer = setTimeout(save, 400)
@@ -780,6 +949,7 @@ function missingFields(r) {
   return (r.Fields || []).filter((group) => !group.split('|').some((key) => c.Fields.includes(key)))
 }
 async function rules() {
+  const turn = serial
   work.innerHTML = `<div class="title"><h1>Detecciones</h1><small>${v.Rules.length} guardadas</small></div>
  <div class="grid rule-layout"><article class="panel stack"><h2>Editor de reglas</h2>
  <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
@@ -823,23 +993,26 @@ async function rules() {
     const file = e.target.files[0]
     if (!file) return
     if (file.size > 65536) throw Error('Máximo 64 KiB por regla')
-    edit({ Name: file.name, Kind: /\.yar(a)?$/i.test(file.name) ? 'yara' : 'sigma', Source: await file.text() })
+    const Source = await file.text()
+    if (turn === serial) edit({ Name: file.name, Kind: /\.yar(a)?$/i.test(file.name) ? 'yara' : 'sigma', Source })
   }
   $('#scan').onclick = async () => {
+    const origin = c
     const rule = { Name: name.value.trim(), Source: code.value, Kind: kind.value }
     const signal = loading('Evaluando ' + num(c.Total) + ' eventos…')
     try {
       const { Count, Author } = await api('run', { Rule: rule, WithAuthor: true }, signal)
+      if (c !== origin) return
       rule.Author = Author || originalAuthor
       v.Rules = [rule, ...v.Rules.filter((r) => r.Name !== rule.Name)]
+      if (turn !== serial) return save()
       v.Filter = { Equals: {}, Rule: rule.Name }
       refresh('search')
       toast(num(Count) + (Count === 1 ? ' coincidencia' : ' coincidencias') + ruleCredit())
     } finally {
-      $('#busy').hidden = true
+      processing.close()
     }
   }
-  const turn = serial
   library ??= await api('library')
   if (serial !== turn) return
   const origin = $('#ruleOrigin'), search = $('#ruleSearch'), available = $('#onlyAvailable'), list = $('#library')
@@ -936,6 +1109,7 @@ function ai() {
     answers()
   }
   $('#preview').onclick = async () => {
+    const turn = serial
     const AI = {
       model: $('#model').value,
       endpoint: $('#endpoint').value.trim(),
@@ -947,8 +1121,9 @@ function ai() {
     try {
       res = await api('ai', { Query, AI }, loading('Preparando agregados locales…'))
     } finally {
-      $('#busy').hidden = true
+      processing.close()
     }
+    if (turn !== serial) return
     dialog(
       'Revisión del envío',
       `<p class="break">Destino · ${esc(AI.endpoint)}</p><small>${num(res.bytes)} bytes · ${res.rtk ? 'RTK' : 'Compactación local'} · Ahorro de ${num(res.saved)} bytes frente a JSON</small><pre>${esc(res.preview)}</pre><button class="primary" id="send">Confirmar y enviar al modelo</button>`,
@@ -956,12 +1131,14 @@ function ai() {
     )
     $('#send').onclick = async () => {
       modal.close()
+      if (turn !== serial) return
       try {
         const result = await api(
           'ai',
           { Query, AI: { ...AI, key: $('#key').value, confirm: res.digest } },
           loading('Consultando al modelo…'),
         )
+        if (turn !== serial) return
         const metrics =
           result.inputtokens || result.outputtokens
             ? num(result.inputtokens) + ' tokens de entrada · ' + num(result.outputtokens) + ' de salida'
@@ -972,7 +1149,7 @@ function ai() {
         answers()
         $('#answers').scrollTop = 0
       } finally {
-        $('#busy').hidden = true
+        processing.close()
       }
     }
   }
@@ -1056,7 +1233,7 @@ $('#settings').onclick = () => {
           `<label><input data-setting="${k}" type="checkbox" ${document.body.classList.contains(k) ? 'checked' : ''}>${label}</label>`,
       )
       .join('')}</div>
- ${c?.Total ? '<h3>Personalizar este caso</h3><div class="actions"><button id="setColumns">Columnas visibles</button><button id="setCharts">Gráficos del panel</button></div>' : ''}`,
+ ${c?.Total ? '<h3>Personalizar la pestaña activa</h3><div class="actions"><button id="setColumns">Columnas visibles</button><button id="setCharts">Gráficos del panel</button></div>' : ''}`,
   )
   $$('[data-setting]').forEach(
     (input) =>
@@ -1078,7 +1255,7 @@ $('#keys').onclick = () => {
   )
 }
 document.addEventListener('keydown', (e) => {
-  if (modal.open || !$('#busy').hidden || e.repeat) return
+  if (modal.open || processing.open || e.repeat) return
   if (e.key === 'Escape') {
     closePanels()
     return

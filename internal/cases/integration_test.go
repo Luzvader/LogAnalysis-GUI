@@ -175,6 +175,12 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 		t.Fatalf("rule rollback: %+v, %v", p, err)
 	}
 	view := View{Notes: "Prueba", Raw: true, Columns: []string{"src_ip", "action"}, Charts: []string{"action"}, Rules: []Rule{sigma, yara}, Filter: Filter{Source: sonic.ID, Member: "inside/data.jsonl", Rule: yara.Name, Text: "deny"}}
+	view.ActiveTab = "interior"
+	view.Tabs = []AnalysisTab{
+		{ID: "principal", Name: "Principal", Screen: "board", Columns: []string{"vendor"}, Charts: []string{}, Filter: Filter{Source: forti.ID, Rule: sigma.Name}},
+		{ID: "interior", Name: "Archivo interior", Screen: "search", Columns: view.Columns, Charts: view.Charts, Filter: view.Filter, Raw: view.Raw},
+		{ID: "ausente", Name: "Fuente ausente", Screen: "search", Filter: Filter{Source: NewID(), Member: "missing.csv"}},
+	}
 	if err := Save(ctx, db, view); err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +213,9 @@ func TestMixedCaseRoundTrip(t *testing.T) {
 	}
 	view.Filter.Source = got.Sources[2].ID
 	view.Filter.Rule = ""
+	view.Tabs[0].Filter = Filter{Source: got.Sources[0].ID}
+	view.Tabs[1].Filter = view.Filter
+	view.Tabs[2].Filter = Filter{}
 	if !reflect.DeepEqual(got.View, view) {
 		t.Fatalf("imported view = %+v, want %+v", got.View, view)
 	}
