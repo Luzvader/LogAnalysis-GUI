@@ -3,7 +3,8 @@ const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)]
 const work = $('#workspace'),
   modal = $('#modal'),
-  processing = $('#busy')
+  processing = $('#busy'),
+  savedViews = new WeakMap()
 const icons = {
   menu: 'M3 5h18v14H3zM10 5v14',
   saved: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
@@ -63,6 +64,7 @@ let catalog = {},
   opening = 0,
   markRevision = 0,
   historyAI = [],
+  lastSelection,
   library,
   lastSave = Promise.resolve()
 const pendingMarks = new Map()
@@ -122,7 +124,7 @@ function dialog(title, html, style = '') {
   if (!modal.open) modal.showModal()
 }
 modal.onclick = (e) => {
-  if (e.target === modal && e.clientX < modal.getBoundingClientRect().left) modal.close()
+  if (!proposalWriting && e.target === modal && e.clientX < modal.getBoundingClientRect().left) modal.close()
 }
 function loading(label) {
   $('#process').textContent = label
@@ -166,7 +168,7 @@ async function start() {
   }
 }
 modal.oncancel = (e) => {
-  if ($('#login')) e.preventDefault()
+  if ($('#login') || proposalWriting) e.preventDefault()
 }
 const activeTab = () => v.Tabs.find((tab) => tab.ID === v.ActiveTab)
 
@@ -190,13 +192,15 @@ function save() {
   clearTimeout(saveTimer)
   saveTimer = undefined
   if (!c) return
+  proposalContext()
   rememberTab()
-  const id = c.ID,
+  const id = c.ID, view = v,
     snapshot = structuredClone(v)
   window.addEventListener('beforeunload', confirmUnsaved)
   $('#saved').textContent = 'Guardando…'
   const job = lastSave.catch(() => {}).then(() => api('save', { View: snapshot }, undefined, id)).then(
     () => {
+      savedViews.set(view, snapshot)
       if (lastSave !== job || c?.ID !== id) return
       saveFailed = false
       if (!saveTimer) {
@@ -279,6 +283,7 @@ async function openCase(id) {
   }
   c = data
   v = c.View
+  savedViews.set(v, structuredClone(v))
   if (c.StaleRule)
     toast('Se quitaron filtros de detección sin resultados vigentes. Vuelve a ejecutar las reglas para usarlos.')
   c.Sources ??= []
@@ -337,6 +342,7 @@ function renderTabs() {
 }
 
 function switchTab(tab, close = false) {
+  if (proposalWriting) return
   if (close) v.Tabs.splice(v.Tabs.indexOf(activeTab()), 1)
   else rememberTab()
   loadTab(tab)
@@ -1313,6 +1319,281 @@ async function rules() {
 function aiReview(endpoint, res) {
   return `<p class="break">Destino · ${esc(endpoint)}</p><small>${num(res.bytes)} bytes · ${res.rtk ? 'RTK' : 'Compactación local'} · Ahorro de ${num(res.saved)} bytes frente a JSON</small><pre>${esc(res.preview)}</pre><button class="primary" id="send">Confirmar y enviar al modelo</button>`
 }
+const sameValue = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+let proposalWriting = false
+
+function proposalContext() {
+  const { Filter, Columns, Charts, Raw } = v
+  const context = {
+    owner: c,
+    view: v,
+    tab: v.ActiveTab,
+    tabName: activeTab().Name,
+    selection: structuredClone({ Filter, Columns, Charts, Raw }),
+    marks: Filter.Marked || Filter.Category ? JSON.stringify([c.MarkCount, c.Categories]) : '',
+  }
+  context.revision = (lastSelection?.revision || 0) +
+    Number(!lastSelection || !sameProposalSelection(lastSelection, context))
+  lastSelection = context
+  return context
+}
+
+function sameProposalSelection(context, current) {
+  return context.owner === current.owner && context.view === current.view &&
+    context.tab === current.tab && context.marks === current.marks && sameValue(context.selection, current.selection)
+}
+
+const sameProposalContext = (context) => !!c && context.revision === proposalContext().revision
+
+function proposalScope({ owner, tabName, selection: { Filter: f } }) {
+  const source = owner.Sources.find(({ ID }) => ID === f.Source)?.Name || f.Source || 'Todas las fuentes'
+  return [owner.Name, tabName, source, f.Member].filter(Boolean).join(' · ')
+}
+
+function proposalFilters(f) {
+  return [
+    f.Text && 'Texto · ' + f.Text,
+    f.Rule && 'Regla · ' + f.Rule,
+    (f.Marked || f.Category) && ['Relevantes', f.Category].filter(Boolean).join(' · '),
+    (f.From || f.To) && (f.From ? utc(f.From) : '…') + ' – ' + (f.To ? utc(f.To) : '…') + ' UTC',
+    ...Object.entries(f.Equals).map(([field, value]) => field + ' = ' + value),
+  ].filter(Boolean).join(' · ') || 'Sin filtros adicionales'
+}
+
+function proposalSelection(suggestion, before, fields) {
+  const { columns, charts, filters } = suggestion
+  const lists = [[columns, 12], [charts, 4]]
+  const validFields = lists.every(([items, max]) => items == null ||
+    (Array.isArray(items) && items.length <= max && items.every((field) => fields.includes(field))))
+  if (!validFields || (filters != null && (typeof filters !== 'object' || Array.isArray(filters)))) {
+    throw Error('La vista propuesta contiene campos o filtros inválidos.')
+  }
+  const entries = Object.entries(filters || {})
+  if (entries.length > 3 || entries.some(([field, value]) => !fields.includes(field) || typeof value !== 'string' || !value) ||
+      !(columns?.length || charts?.length || entries.length)) {
+    throw Error('La vista propuesta está vacía o contiene filtros inválidos.')
+  }
+  const after = structuredClone(before)
+  after.Filter.Equals = { ...after.Filter.Equals, ...filters }
+  if (Object.keys(after.Filter.Equals).length > 64) throw Error('La vista supera el máximo de 64 filtros exactos.')
+  if (columns?.length) {
+    after.Columns = [...new Set(columns)]
+    after.Raw = false
+  }
+  if (charts?.length) after.Charts = [...new Set(charts)]
+  return after
+}
+
+function proposalDelta(before, after) {
+  const changes = []
+  for (const prop of ['Columns', 'Charts', 'Raw']) {
+    if (!sameValue(before[prop], after[prop])) changes.push({ prop, before: before[prop], after: after[prop] })
+  }
+  for (const key of Object.keys(after.Filter.Equals)) {
+    const old = Object.hasOwn(before.Filter.Equals, key) ? before.Filter.Equals[key] : null
+    if (old !== after.Filter.Equals[key]) changes.push({ prop: 'Equals', key, before: old, after: after.Filter.Equals[key] })
+  }
+  return changes
+}
+
+const readProposalValue = (view, { prop, key }) => prop === 'Equals'
+  ? (Object.hasOwn(view.Filter.Equals || {}, key) ? view.Filter.Equals[key] : null)
+  : view[prop]
+
+function mergeProposalSave(view, initial, startingFilter, baseline, saved) {
+  function merge(target, started, old, updated) {
+    for (const [field, value] of Object.entries(updated)) {
+      if (!sameValue(old[field], value) && sameValue(target[field], started[field])) target[field] = value
+    }
+  }
+  const { Filter, ...rest } = saved
+  merge(view, initial, baseline, rest)
+  if (view.Filter !== startingFilter || (view.Filter.Source || '') !== (initial.Filter.Source || '') ||
+      (view.Filter.Member || '') !== (initial.Filter.Member || '')) return
+  const { Equals, ...scope } = Filter
+  merge(view.Filter, initial.Filter, baseline.Filter, { Member: '', ...scope })
+  const keys = new Set([...Object.keys(baseline.Filter.Equals || {}), ...Object.keys(Equals || {})])
+  for (const key of keys) {
+    const entry = { prop: 'Equals', key }
+    const value = readProposalValue(saved, entry)
+    if (value === readProposalValue(baseline, entry) || readProposalValue(view, entry) !== readProposalValue(initial, entry)) continue
+    if (value === null) delete view.Filter.Equals[key]
+    else view.Filter.Equals = { ...view.Filter.Equals, [key]: value }
+  }
+}
+
+async function saveProposal(context, changes, undo = false) {
+  const { owner, view, tab } = context
+  const target = undo ? 'before' : 'after'
+  if (saveTimer) save()
+  proposalWriting = true
+  const close = modal.querySelector('#close')
+  if (close) close.disabled = true
+  $('#saved').textContent = 'Guardando…'
+  const task = lastSave.catch(() => {}).then(async () => {
+    if (!sameProposalContext(context)) throw Error('La selección ha cambiado. Revisa la vista de nuevo.')
+    const baseline = savedViews.get(view)
+    if (!baseline) throw Error('Vuelve a abrir el caso antes de revisar la propuesta.')
+    const baselineTab = baseline.Tabs?.find(({ ID }) => ID === tab) || baseline
+    const startingFilter = view.Filter
+    const initial = structuredClone(view)
+    if (undo && changes.some((change) => !sameValue(readProposalValue(view, change), change.after))) {
+      throw Error('La vista se ha editado después de aplicarla. Se han conservado esos cambios.')
+    }
+    const ViewChange = {
+      TabID: tab,
+      Source: initial.Filter.Source || '',
+      Member: initial.Filter.Member || '',
+      Filter: undo ? null : initial.Filter,
+      Equals: Object.create(null),
+    }
+    for (const change of changes) {
+      const { prop, key } = change
+      const pair = { Before: readProposalValue(baselineTab, change), After: change[target] }
+      if (prop === 'Equals') ViewChange.Equals[key] = pair
+      else ViewChange[prop] = pair
+    }
+    const saved = await api('save', { ViewChange }, undefined, owner.ID)
+    savedViews.set(view, saved)
+    const updatedTab = saved.Tabs?.find(({ ID }) => ID === tab) || saved
+    const { Columns, Charts, Raw, Filter } = updatedTab
+    mergeProposalSave(view, initial, startingFilter, {
+      ...baselineTab, Notes: baseline.Notes, Rules: baseline.Rules,
+    }, { Columns, Charts, Raw, Filter, Notes: saved.Notes, Rules: saved.Rules })
+    rememberTab()
+    if (c === owner && v === view && $('#notes') && initial.Notes !== view.Notes) $('#notes').value = view.Notes
+  })
+  lastSave = task
+  try {
+    await task
+    if (c === owner && v === view) $('#saved').textContent = 'Guardado'
+  } catch (e) {
+    if (c === owner && v === view) $('#saved').textContent = 'Error al guardar'
+    throw e
+  } finally {
+    proposalWriting = false
+    if (close) close.disabled = false
+  }
+}
+
+function reviewProposal(turn, update) {
+  const origin = turn.context
+  const inCase = () => c?.ID === origin.owner.ID && historyAI.includes(turn)
+  async function review(useCurrent) {
+    if (!inCase()) return
+    const context = proposalContext()
+    const before = context.selection
+    const needsReview = !useCurrent && origin.revision !== context.revision
+    let after, changes, invalid
+    try {
+      after = proposalSelection(turn.view, before, c.Fields)
+      changes = proposalDelta(before, after)
+    } catch (e) {
+      invalid = e.message
+    }
+    dialog('Revisar vista propuesta',
+      `<p class="break"><strong>Ámbito consultado</strong> · ${esc(proposalScope(origin))}<br>${esc(proposalFilters(origin.selection.Filter))}</p>
+      <p class="break"><strong>Ámbito de aplicación</strong> · ${esc(proposalScope(context))}</p>
+      ${after ? [
+        ['Filtros', proposalFilters(before.Filter), proposalFilters(after.Filter)],
+        ['Columnas', before.Columns.join(', '), after.Columns.join(', ')],
+        ['Gráficos', before.Charts.join(', '), after.Charts.join(', ')],
+        ['Vista de registros', before.Raw ? 'Raw' : 'Tabla', after.Raw ? 'Raw' : 'Tabla'],
+      ].map(([label, old, next]) => `<div class="break"><strong>${label}</strong><br>${old === next
+        ? esc(old || 'Ninguno') + ' · Sin cambios'
+        : 'Antes · ' + esc(old || 'Ninguno') + '<br>Después · ' + esc(next || 'Ninguno')}</div>`).join('') : ''}
+      <p id="proposalCounts" role="status"></p>
+      <div class="actions"><button id="proposalRecheck" hidden>Revisar selección actual</button>
+      <button id="proposalConfirm" class="primary" disabled>Confirmar y aplicar</button></div>`,
+      'wide',
+    )
+    const counts = $('#proposalCounts'), confirm = $('#proposalConfirm'), recheck = $('#proposalRecheck')
+    const warning = modal.querySelector('.error')
+    const reviewAgain = (message) => {
+      counts.textContent = message
+      recheck.hidden = !inCase()
+      confirm.disabled = true
+    }
+    recheck.onclick = () => review(true)
+    if (invalid) {
+      warning.textContent = invalid
+      return
+    }
+    if (needsReview) return reviewAgain('La selección ha cambiado desde la consulta. Revisa la selección actual.')
+    const request = new AbortController()
+    const cancelCount = () => request.abort()
+    const active = () => modal.open && confirm.isConnected && !request.signal.aborted
+    const unchanged = () => inCase() && sameProposalContext(context)
+    modal.addEventListener('close', cancelCount, { once: true })
+    counts.textContent = 'Calculando recuentos locales…'
+    const total = (Filter) => api('summary', { Query: { Filter } }, request.signal, context.owner.ID)
+    try {
+      const first = total(before.Filter)
+      const second = sameValue(before.Filter, after.Filter) ? first : total(after.Filter)
+      const [old, next] = await Promise.all([first, second])
+      if (!active()) return
+      if (!unchanged()) return reviewAgain('La selección ha cambiado. Vuelve a revisar los recuentos.')
+      if (![old.Total, next.Total].every((n) => Number.isSafeInteger(n) && n >= 0)) throw Error('Recuento local inválido.')
+      counts.textContent = 'Eventos antes · ' + num(old.Total) + ' · Después · ' + num(next.Total) +
+        (next.Total === 0 ? ' · La selección propuesta está vacía.' : '') +
+        (changes.length ? '' : ' · La vista ya coincide con la propuesta.')
+      confirm.disabled = !changes.length
+    } catch (e) {
+      if (active()) reviewAgain('No se pudieron calcular los recuentos locales. ' + e.message)
+      request.abort()
+      return
+    } finally {
+      modal.removeEventListener('close', cancelCount)
+    }
+    confirm.onclick = async () => {
+      if (!unchanged()) return reviewAgain('La selección ha cambiado. Vuelve a revisar los recuentos.')
+      confirm.disabled = true
+      try {
+        const from = screen, started = serial
+        await saveProposal(context, changes)
+        turn.undo = { context, changes, from }
+        if (c !== context.owner || v !== context.view) return
+        update()
+        if (confirm.isConnected) modal.close()
+        if (overlay.matches) setChat(false)
+        if (serial === started) navigate(turn.view.charts?.length ? 'board' : 'search')
+      } catch (e) {
+        if (active()) {
+          reviewAgain('Revisa la selección antes de volver a aplicar.')
+          warning.textContent = e.message
+        } else error(e)
+      }
+    }
+  }
+  review(false)
+}
+
+async function undoProposal(turn, update) {
+  const started = serial
+  const { context: applied, changes, from } = turn.undo
+  const context = proposalContext()
+  const active = context.selection.Filter, original = applied.selection.Filter
+  if (context.owner !== applied.owner || context.view !== applied.view || context.tab !== applied.tab ||
+      (active.Source || '') !== (original.Source || '') || (active.Member || '') !== (original.Member || '')) {
+    return toast('Vuelve a la vista y fuente donde aplicaste la propuesta para deshacerla.')
+  }
+  dialog('Deshacer vista propuesta', '<p role="status">Restaurando los cambios de la propuesta…</p>')
+  const status = modal.querySelector('[role=status]')
+  try {
+    await saveProposal(context, changes, true)
+    turn.undo = null
+    if (c !== context.owner || v !== context.view) return
+    update()
+    if (status.isConnected) modal.close()
+    if (serial === started) navigate(from)
+  } catch (e) {
+    if (modal.open && status.isConnected) {
+      status.textContent = 'La propuesta sigue aplicada.'
+      modal.querySelector('.error').textContent = e.message
+    } else error(e)
+  }
+}
+
 function ai() {
   const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
   $('#chat').innerHTML =
@@ -1357,21 +1638,14 @@ function ai() {
       box.className = 'stack'
       box.innerHTML = `<strong class="break">${esc(turn.question)}</strong><pre>${esc(turn.answer)}</pre><small>${turn.metrics}</small>`
       if (turn.view) {
-        const { columns, filters, charts } = turn.view
         box.insertAdjacentHTML(
           'beforeend',
-          `<details><summary>Vista propuesta</summary><pre>${esc(JSON.stringify(turn.view, null, 2))}</pre></details><button>Aplicar vista propuesta</button>`,
+          `<details><summary>Vista propuesta</summary><pre>${esc(JSON.stringify(turn.view, null, 2))}</pre></details>
+          <div class="actions"><button>Aplicar vista propuesta</button>${turn.undo ? `<button data-undo-tab="${esc(turn.undo.context.tab)}" ${turn.undo.context.tab !== v.ActiveTab ? 'disabled' : ''}>Deshacer vista propuesta</button>` : ''}</div>`,
         )
-        box.querySelector('button').onclick = () => {
-          if (columns?.length) {
-            v.Columns = columns
-            v.Raw = false
-          }
-          v.Filter.Equals = { ...v.Filter.Equals, ...filters }
-          if (charts?.length) v.Charts = charts
-          if (overlay.matches) setChat(false)
-          refresh(charts?.length ? 'board' : 'search')
-        }
+        const [apply, undo] = box.querySelectorAll('button')
+        apply.onclick = () => reviewProposal(turn, answers)
+        if (undo) undo.onclick = () => undoProposal(turn, answers)
       }
       $('#answers').append(box)
     }
@@ -1382,21 +1656,24 @@ function ai() {
     answers()
   }
   $('#preview').onclick = async () => {
-    const turn = serial
     const AI = {
       model: $('#model').value,
       endpoint: $('#endpoint').value.trim(),
       question: $('#question').value,
       history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
     }
-    const Query = { Filter: structuredClone(v.Filter) }
+    const context = proposalContext(), turns = historyAI, log = $('#answers')
+    const active = () => c?.ID === context.owner.ID && historyAI === turns && $('#answers') === log
+    const canSend = () => active() && sameProposalContext(context)
+    const Query = { Filter: context.selection.Filter }
+    const previewSignal = loading('Preparando agregados locales…')
     let res
     try {
-      res = await api('ai', { Query, AI }, loading('Preparando agregados locales…'))
+      res = await api('ai', { Query, AI }, previewSignal, context.owner.ID)
     } finally {
-      processing.close()
+      if (busy.signal === previewSignal) processing.close()
     }
-    if (turn !== serial) return
+    if (!canSend()) return
     dialog(
       'Revisión del envío',
       aiReview(AI.endpoint, res),
@@ -1404,25 +1681,29 @@ function ai() {
     )
     $('#send').onclick = async () => {
       modal.close()
-      if (turn !== serial) return
+      if (!canSend()) return toast('La selección ha cambiado. Revisa el envío de nuevo.')
+      const sendSignal = loading('Consultando al modelo…')
       try {
         const result = await api(
           'ai',
           { Query, AI: { ...AI, key: $('#key').value, confirm: res.digest } },
-          loading('Consultando al modelo…'),
+          sendSignal,
+          context.owner.ID,
         )
-        if (turn !== serial) return
+        if (!active()) return
         const metrics =
           result.inputtokens || result.outputtokens
             ? num(result.inputtokens) + ' tokens de entrada · ' + num(result.outputtokens) + ' de salida'
             : 'Consumo no informado por el proveedor'
-        historyAI.push({ question: AI.question, answer: result.answer, view: result.view, metrics })
-        $('#question').value = ''
-        $('.connection').open = false
+        historyAI.push({ question: AI.question, answer: result.answer, view: result.view, metrics, context })
+        if (canSend() && $('#question').value === AI.question) {
+          $('#question').value = ''
+          $('.connection').open = false
+        }
         answers()
         $('#answers').scrollTop = 0
       } finally {
-        processing.close()
+        if (busy.signal === sendSignal) processing.close()
       }
     }
   }
@@ -1436,6 +1717,7 @@ function showMarks() {
 }
 function chatContext() {
   if (!$('#scope')) return
+  $$('#chat [data-undo-tab]').forEach((button) => (button.disabled = button.dataset.undoTab !== v.ActiveTab))
   const f = v.Filter
   const n = [f.Text, f.Source, f.Rule, f.From || f.To, f.Marked, ...Object.keys(f.Equals)].filter(
     Boolean,
