@@ -23,6 +23,7 @@ var (
 	fieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9._-]{0,62}$`)
 	excluded  = regexp.MustCompile(`(?i)(^raw$|password|token|secret|credential|api[._-]?key)`)
 	label     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./ -]{0,39}$`)
+	ipLabel   = regexp.MustCompile(`[0-9]{1,3}(\.[0-9]{1,3}){3}`)
 )
 
 func allowed(field, value string) bool {
@@ -39,9 +40,12 @@ func allowed(field, value string) bool {
 	return false
 }
 
-func selectData(d Data) Data {
-	picked := Data{Total: d.Total, Counts: make(map[string]map[string]int64)}
-	fields := slices.Concat([]string{"vendor", "action", "protocol", "src_ip", "dst_ip", "dst_port", "timestamp", "src_port", "rule", "bytes"}, d.Fields)
+func selectData(d Data, explain, omitIPs bool) Data {
+	picked := Data{Total: d.Total, Undated: d.Undated, Counts: make(map[string]map[string]int64)}
+	fields := []string{"vendor", "action", "protocol", "src_ip", "dst_ip", "dst_port"}
+	if !explain {
+		fields = slices.Concat(fields, []string{"timestamp", "src_port", "rule", "bytes"}, d.Fields)
+	}
 	for _, field := range fields {
 		if len(picked.Fields) >= 80 {
 			break
@@ -49,10 +53,13 @@ func selectData(d Data) Data {
 		if !fieldName.MatchString(field) || excluded.MatchString(field) || slices.Contains(picked.Fields, field) || !slices.Contains(d.Fields, field) {
 			continue
 		}
+		if omitIPs && (field == "src_ip" || field == "dst_ip" || ipLabel.MatchString(field)) {
+			continue
+		}
 		picked.Fields = append(picked.Fields, field)
 		var values []string
 		for v, n := range d.Counts[field] {
-			if n > 0 && n <= d.Total && allowed(field, v) {
+			if n > 0 && n <= d.Total && allowed(field, v) && (!omitIPs || !ipLabel.MatchString(v)) {
 				values = append(values, v)
 			}
 		}
@@ -78,7 +85,11 @@ func selectData(d Data) Data {
 }
 
 func compact(ctx context.Context, d Data) (string, bool) {
-	prefix := "Total=" + strconv.FormatInt(d.Total, 10) + " fields=" + strings.Join(d.Fields, ",") + " top="
+	prefix := "Total=" + strconv.FormatInt(d.Total, 10)
+	if d.Undated != nil {
+		prefix += " undated=" + strconv.FormatInt(*d.Undated, 10)
+	}
+	prefix += " fields=" + strings.Join(d.Fields, ",") + " top="
 	plain, _ := json.Marshal(d.Counts)
 	if len(d.Counts) > 0 {
 		if s, ok := rtkCounts(ctx, plain); ok {

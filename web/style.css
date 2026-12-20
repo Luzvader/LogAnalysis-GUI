@@ -638,6 +638,12 @@ dialog::backdrop,
 dialog.wide {
   width: min(720px, 94vw);
 }
+.explain-counts, .explain-value {
+  justify-content: space-between;
+}
+.explain-ai > * + * {
+  margin-top: 12px;
+}
 dialog.drawer {
   margin: 0 0 0 auto;
   width: min(550px, 96vw);

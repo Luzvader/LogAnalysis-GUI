@@ -17,18 +17,22 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
 type Request struct {
-	Endpoint string `json:"endpoint"`
-	Model    string `json:"model"`
-	Key      string `json:"key"`
-	Question string `json:"question"`
-	History  []Turn `json:"history"`
-	Confirm  string `json:"confirm"`
+	Endpoint    string `json:"endpoint"`
+	Model       string `json:"model"`
+	Key         string `json:"key"`
+	Question    string `json:"question"`
+	History     []Turn `json:"history"`
+	Confirm     string `json:"confirm"`
+	Explain     bool   `json:"explain"`
+	OmitIPs     bool   `json:"omit_ips"`
+	OmitHistory bool   `json:"omit_history"`
 }
 
 type Turn struct {
@@ -37,9 +41,10 @@ type Turn struct {
 }
 
 type Data struct {
-	Total  int64                       `json:"total"`
-	Fields []string                    `json:"fields"`
-	Counts map[string]map[string]int64 `json:"counts"`
+	Total   int64                       `json:"total"`
+	Undated *int64                      `json:"undated,omitempty"`
+	Fields  []string                    `json:"fields"`
+	Counts  map[string]map[string]int64 `json:"counts"`
 }
 
 type Result struct {
@@ -65,6 +70,8 @@ JSON only. By default: {"answer":"text","view":null}.
 For dashboards or views only: {"answer":"Vista propuesta","view":{"columns":["field"],"filters":{"action":"..."},"charts":["field"]}}.
 Use only listed fields and exact values from each field’s top counts. Use {} if no filters requested. Max 12 columns, 3 equality filters, 4 charts.`
 
+const explanationQuestion = "Interpreta brevemente esta selección en español. Describe patrones respaldados por los agregados, indica sus límites y ofrece hipótesis como tales. Responde con {\"answer\":\"texto\",\"view\":null}, sin proponer vistas, filtros ni enlaces."
+
 // Bind confirmation to the exact preview and destination, scoped to this process.
 var confirmationKey = []byte(rand.Text())
 
@@ -72,10 +79,16 @@ func Run(ctx context.Context, req Request, data Data) (Result, error) {
 	if err := CheckEndpoint(req.Endpoint); err != nil {
 		return Result{}, err
 	}
+	if req.Explain {
+		req.Question = explanationQuestion
+	}
+	if req.OmitHistory {
+		req.History = nil
+	}
 	if strings.TrimSpace(req.Model) == "" || len(req.Model) > 160 || strings.TrimSpace(req.Question) == "" || len(req.Question) > 2400 || len(req.Key) > 4096 || strings.ContainsAny(req.Key, "\r\n") {
 		return Result{}, errors.New("revisa el modelo, la clave y la pregunta (máximo 2400 bytes)")
 	}
-	data = selectData(data)
+	data = selectData(data, req.Explain, req.OmitIPs)
 	summary, rtk := compact(ctx, data)
 	plain, _ := json.Marshal(data)
 	body := payload(req, summary)
@@ -84,6 +97,9 @@ func Run(ctx context.Context, req Request, data Data) (Result, error) {
 	}
 	mac := hmac.New(sha256.New, confirmationKey)
 	io.WriteString(mac, req.Endpoint+"\x00")
+	for _, option := range []bool{req.Explain, req.OmitIPs, req.OmitHistory} {
+		io.WriteString(mac, strconv.FormatBool(option)+"\x00")
+	}
 	mac.Write(body)
 	result := Result{Preview: string(body), Digest: hex.EncodeToString(mac.Sum(nil)), Bytes: len(body), Saved: max(0, len(payload(req, string(plain)))-len(body)), RTK: rtk}
 	if req.Confirm == "" {
@@ -191,6 +207,9 @@ func send(ctx context.Context, req Request, body []byte, data Data, result *Resu
 	dec.DisallowUnknownFields()
 	if dec.Decode(&suggestion) != nil || dec.Decode(new(any)) != io.EOF || strings.TrimSpace(suggestion.Answer) == "" || len(suggestion.Answer) > 12000 {
 		return errors.New("la IA no devolvió una respuesta JSON válida")
+	}
+	if req.Explain {
+		suggestion.View = nil
 	}
 	if v := suggestion.View; v != nil {
 		if len(v.Columns) > 12 || len(v.Charts) > 4 || len(v.Filters) > 3 || len(v.Columns)+len(v.Charts)+len(v.Filters) == 0 {

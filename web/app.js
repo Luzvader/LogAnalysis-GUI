@@ -594,11 +594,12 @@ function explore() {
   const turn = serial,
     signal = controller.signal
   const marked = v.Filter.Marked
-  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small></div>
+  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small><span class="spacer"></span><button id="explain">${icon('chart')}Explicar selección</button></div>
  <div class="query-tools"><form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="IP o texto"><button class="primary">Buscar</button></form><button type="button" id="filter">${icon('filter')}Filtros</button></div>
  <div class="filters"></div>${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
  <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
   chips()
+  $('#explain').onclick = () => explainSelection()
   if (marked)
     $('#classFilter').onchange = (e) => {
       v.Filter.Category = e.target.value
@@ -711,11 +712,14 @@ function explore() {
 }
 async function dashboard() {
   const turn = serial
-  work.innerHTML = `<div class="title"><h1>Paneles</h1><small id="hits" role="status">Calculando…</small><span class="spacer"></span><button id="charts">${icon('chart')}Elegir gráficos</button></div><div class="filters"></div><div id="timeline" class="chart panel"></div><div class="grid rank-grid"></div>`
+  const Query = { Filter: structuredClone(v.Filter), Charts: [...v.Charts] }
+  work.innerHTML = `<div class="title"><h1>Paneles</h1><small id="hits" role="status">Calculando…</small><span class="spacer"></span><button id="explain" disabled>${icon('chart')}Explicar selección</button><button id="charts">${icon('chart')}Elegir gráficos</button></div><div class="filters"></div><div id="timeline" class="chart panel"></div><div class="grid rank-grid"></div>`
   chips()
   $('#charts').onclick = () => pick('Charts', 'Agrupar por campo')
-  const s = await api('summary', { Query: { Filter: v.Filter, Charts: v.Charts } }, controller.signal)
+  const s = await api('summary', { Query }, controller.signal)
   if (turn !== serial) return
+  $('#explain').disabled = false
+  $('#explain').onclick = () => explainSelection(Query, s)
   timeline(s)
   for (const k of v.Charts) {
     const data = Object.entries(s.Counts[k] || {}).sort((a, b) => b[1] - a[1])
@@ -731,6 +735,124 @@ async function dashboard() {
       panel.append(b)
     })
     $('.grid').append(panel)
+  }
+}
+
+async function explainSelection(Query = { Filter: structuredClone(v.Filter), Charts: [...v.Charts] }, summary) {
+  const opener = $('#explain'), id = c.ID, turn = serial, signal = controller.signal
+  if (!summary) {
+    opener.disabled = true
+    try {
+      summary = await api('summary', { Query }, signal, id)
+    } catch (e) {
+      if (!modal.open && turn === serial && id === c?.ID) error(e)
+      return
+    } finally {
+      opener.disabled = false
+    }
+  }
+  if (modal.open || turn !== serial || id !== c?.ID) return
+
+  const filters = []
+  const distributions = Query.Charts.map((field) => {
+    const values = Object.entries(summary.Counts[field] || {}).sort((a, b) => b[1] - a[1])
+    const atLimit = !Object.hasOwn(Query.Filter.Equals, field) && Object.keys(Query.Filter.Equals).length >= 64
+    return `<article class="panel stack"><h4 class="break">${esc(field)}</h4>${
+      values.length ? values.map(([value, count]) => {
+        const index = filters.push([field, value]) - 1
+        return `<button type="button" class="row explain-value" data-explain-filter="${index}" aria-label="${esc(`Abrir en Explorador: ${field} = ${value}, ${num(count)} eventos`)}" ${atLimit ? 'disabled title="Límite de filtros alcanzado"' : ''}><span class="break">${esc(value)}</span><b>${num(count)}</b></button>`
+      }).join('') : `<p>${summary.Limited[field] ? 'Distribución omitida. Demasiados valores o textos largos.' : 'Sin valores.'}</p>`
+    }</article>`
+  }).join('')
+  const endpoint = $('#endpoint')?.value || catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
+  const canSend = !catalog.Remote || catalog.Endpoint
+  dialog('Explicar selección', `<section id="explainMetrics" class="stack" aria-labelledby="localMetrics">
+    <h3 id="localMetrics">Datos calculados localmente</h3>
+    <div class="actions explain-counts"><span>Total <strong id="explainTotal">${num(summary.Total)}</strong></span><span>Sin fecha <strong id="explainUndated">${num(summary.Undated)}</strong></span></div>
+    <button id="openSelection">Abrir selección en Explorador</button>
+    ${distributions ? `<small>Hasta 12 valores por campo. Cada cifra cuenta los eventos con ese valor dentro de la selección.</small><div class="grid rank-grid">${distributions}</div>` : ''}
+  </section>
+  <details class="panel explain-ai" ${canSend ? '' : 'open'}><summary>Interpretación opcional con IA</summary>
+    ${canSend ? `<form id="explanationForm" class="stack">
+      <label>Endpoint de Chat Completions<input id="explainEndpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''} required></label>
+      <label>Modelo<input id="explainModel" value="${esc($('#model')?.value || '')}" required></label>
+      <label>Clave de API (opcional)<input id="explainKey" type="password" autocomplete="off"></label>
+      <div class="fields stack"><label><input id="omitIPs" type="checkbox">Omitir IP agregadas</label><label><input id="omitHistory" type="checkbox" checked>Omitir historial del chat</label></div>
+      <button id="previewExplanation" class="primary">Revisar envío</button>
+    </form><div id="explanationPreview" class="stack" hidden></div><section id="interpretation" class="stack" aria-live="polite"></section>` : '<p>El administrador debe definir LOGANALYSIS_AI_ENDPOINT.</p>'}
+  </details>`, 'wide')
+
+  function openSelection(pair) {
+    if (turn !== serial || id !== c?.ID) return
+    v.Filter = structuredClone(Query.Filter)
+    if (pair) v.Filter.Equals = { ...v.Filter.Equals, [pair[0]]: pair[1] }
+    refresh('search')
+  }
+  $('#openSelection').onclick = () => openSelection()
+  $$('[data-explain-filter]').forEach((button) => {
+    button.onclick = () => openSelection(filters[button.dataset.explainFilter])
+  })
+
+  if (!canSend) return
+  const form = $('#explanationForm'), preview = $('#explanationPreview'), request = $('#previewExplanation')
+  const interpretation = $('#interpretation')
+  const active = () => modal.open && modal.contains(form) && turn === serial && id === c?.ID
+  let revision = 0
+  function invalidate() {
+    revision++
+    preview.hidden = true
+    preview.replaceChildren()
+    interpretation.replaceChildren()
+    modal.querySelector('.error').textContent = ''
+  }
+  form.oninput = invalidate
+  $('#explainEndpoint').oninput = () => { $('#explainKey').value = '' }
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    if (request.disabled) return
+    invalidate()
+    const reviewed = revision
+    const AI = {
+      explain: true,
+      endpoint: $('#explainEndpoint').value.trim(),
+      model: $('#explainModel').value,
+      omit_ips: $('#omitIPs').checked,
+      omit_history: $('#omitHistory').checked,
+      history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
+    }
+    const key = $('#explainKey').value
+    request.disabled = true
+    try {
+      const res = await api('ai', { Query, AI }, signal, id)
+      if (!active() || reviewed !== revision) return
+      preview.innerHTML = aiReview(AI.endpoint, res)
+      preview.hidden = false
+      preview.querySelector('#send').focus()
+      preview.querySelector('#send').onclick = async () => {
+        if (!active() || reviewed !== revision) return
+        invalidate()
+        const confirmed = revision
+        request.disabled = true
+        interpretation.innerHTML = '<p role="status">Consultando al modelo…</p>'
+        try {
+          const result = await api('ai', { Query, AI: { ...AI, key, confirm: res.digest } }, signal, id)
+          if (!active() || confirmed !== revision) return
+          interpretation.innerHTML = `<h3>Interpretación del modelo</h3><pre>${esc(result.answer)}</pre>`
+        } catch (e) {
+          if (active() && confirmed === revision) error(e)
+        } finally {
+          request.disabled = false
+          if (active() && confirmed === revision) {
+            if (interpretation.firstElementChild?.matches('[role=status]')) interpretation.replaceChildren()
+            request.focus()
+          }
+        }
+      }
+    } catch (e) {
+      if (active() && reviewed === revision) error(e)
+    } finally {
+      request.disabled = false
+    }
   }
 }
 
@@ -867,6 +989,9 @@ async function rules() {
   search.oninput = origin.onchange = available.onchange = renderLibrary
   renderLibrary()
 }
+function aiReview(endpoint, res) {
+  return `<p class="break">Destino · ${esc(endpoint)}</p><small>${num(res.bytes)} bytes · ${res.rtk ? 'RTK' : 'Compactación local'} · Ahorro de ${num(res.saved)} bytes frente a JSON</small><pre>${esc(res.preview)}</pre><button class="primary" id="send">Confirmar y enviar al modelo</button>`
+}
 function ai() {
   const endpoint = catalog.Endpoint || 'http://127.0.0.1:11434/v1/chat/completions'
   $('#chat').innerHTML =
@@ -951,7 +1076,7 @@ function ai() {
     }
     dialog(
       'Revisión del envío',
-      `<p class="break">Destino · ${esc(AI.endpoint)}</p><small>${num(res.bytes)} bytes · ${res.rtk ? 'RTK' : 'Compactación local'} · Ahorro de ${num(res.saved)} bytes frente a JSON</small><pre>${esc(res.preview)}</pre><button class="primary" id="send">Confirmar y enviar al modelo</button>`,
+      aiReview(AI.endpoint, res),
       'wide',
     )
     $('#send').onclick = async () => {

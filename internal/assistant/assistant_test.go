@@ -116,6 +116,74 @@ func TestEndpoint(t *testing.T) {
 	}
 }
 
+func TestExplanationOptions(t *testing.T) {
+	t.Setenv("LOGANALYSIS_AI_ENDPOINT", "")
+	var calls atomic.Int32
+	var expected atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != expected.Load() {
+			t.Error("body differs from preview")
+		}
+		provider(w, `{"answer":"999 eventos — https://example.invalid","view":{"charts":["invented"]}}`)
+	}))
+	defer server.Close()
+	data := sample()
+	undated := int64(2)
+	data.Undated = &undated
+	data.Counts["vendor"]["label at 198.51.100.11"] = 1
+	req := Request{
+		Endpoint: server.URL + "/chat/completions", Model: "demo", Question: "DO-NOT-SEND",
+		Explain: true, History: []Turn{{"HISTORY-QUESTION", "HISTORY-ANSWER"}},
+	}
+	for _, opts := range []struct{ ips, history bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		req.OmitIPs, req.OmitHistory = opts.ips, opts.history
+		res, err := Run(t.Context(), req, data)
+		if err != nil || !strings.Contains(res.Preview, "Total=7 undated=2") || strings.Contains(res.Preview, "DO-NOT-SEND") || strings.Contains(res.Preview, "PRIVATE") {
+			t.Fatalf("explanation preview = %+v, %v", res, err)
+		}
+		for _, ip := range []string{"192.0.2.1", "2001:db8::1", "198.51.100.11", "src_ip"} {
+			if strings.Contains(res.Preview, ip) == opts.ips {
+				t.Errorf("unexpected inclusion of %q for options %+v", ip, opts)
+			}
+		}
+		for _, marker := range []string{"HISTORY-QUESTION", "HISTORY-ANSWER"} {
+			if strings.Contains(res.Preview, marker) == opts.history {
+				t.Errorf("unexpected inclusion of %q for options %+v", marker, opts)
+			}
+		}
+		if opts.ips && opts.history {
+			req.Confirm = res.Digest
+			expected.Store(res.Preview)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("sent before confirmation")
+	}
+	res, err := Run(t.Context(), req, data)
+	if err != nil || calls.Load() != 1 || res.Answer == "" || res.View != nil {
+		t.Fatalf("response = %+v, %v", res, err)
+	}
+	req.Confirm, req.History = "", nil
+	preview, err := Run(t.Context(), req, Data{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []Request{{OmitIPs: false, OmitHistory: true}, {OmitIPs: true, OmitHistory: false}} {
+		changed := req
+		changed.OmitIPs, changed.OmitHistory = change.OmitIPs, change.OmitHistory
+		other, err := Run(t.Context(), changed, Data{})
+		if err != nil || other.Preview != preview.Preview || other.Digest == preview.Digest {
+			t.Fatal("empty selection must bind the options even when the preview body is identical")
+		}
+		changed.Confirm = preview.Digest
+		if _, err = Run(t.Context(), changed, Data{}); err == nil || calls.Load() != 1 {
+			t.Fatal("confirmation for changed options accepted")
+		}
+	}
+}
+
 func TestRejectUntrustedResponses(t *testing.T) {
 	t.Setenv("LOGANALYSIS_AI_ENDPOINT", "")
 	var redirects atomic.Int32
@@ -159,7 +227,7 @@ func TestLimits(t *testing.T) {
 	for _, v := range strings.Split("abcdefghijklm", "") {
 		data.Counts["action"][v] = 1
 	}
-	selected := selectData(data)
+	selected := selectData(data, false, false)
 	if len(selected.Counts["action"]) != 10 || selected.Counts["action"]["deny"] != 2 || selected.Counts["action"]["m"] != 0 {
 		t.Fatal("unexpected top counts")
 	}

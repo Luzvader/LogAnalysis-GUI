@@ -144,12 +144,19 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 			return nil, err
 		}
 		q := in.Query
-		q.Charts = []string{"action", "vendor", "protocol", "src_ip", "dst_ip", "dst_port"}
+		q.Charts = []string{"action", "vendor", "protocol", "dst_port"}
+		if !in.AI.OmitIPs {
+			q.Charts = append(q.Charts, "src_ip", "dst_ip")
+		}
 		s, err := cases.Summarize(ctx, db, q)
 		if err != nil {
 			return nil, err
 		}
-		return assistant.Run(ctx, in.AI, assistant.Data{Total: s.Total, Fields: c.Fields, Counts: s.Counts})
+		data := assistant.Data{Total: s.Total, Fields: c.Fields, Counts: s.Counts}
+		if in.AI.Explain {
+			data.Undated = &s.Undated
+		}
+		return assistant.Run(ctx, in.AI, data)
 	case "export":
 		c, err := cases.Info(ctx, db, id)
 		if err != nil {
