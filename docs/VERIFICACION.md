@@ -109,10 +109,12 @@ Desde la raíz, configura las rutas de [las muestras de laboratorio](DATASETS.md
 go mod verify
 go vet ./...
 go test -count=1 -shuffle=on -cover ./...
+go test ./internal/cases -run 'Test(Archive|Timeline)'
+go test ./internal/cases -run '^$' -bench BenchmarkTimelineFilteredInterleave -benchtime=100ms
 go test ./internal/cases -run '^$' -bench Volume -benchtime=1x -timeout=40m -v
 ```
 
-El benchmark necesita al menos 20 GiB libres, más espacio para el índice, el diario y los temporales. Selecciona un volumen apropiado para los temporales antes de lanzarlo.
+Las pruebas de archivos utilizan [muestras sintéticas versionadas](../internal/cases/testdata/archive/README.md). El benchmark de volumen necesita al menos 20 GiB libres, más espacio para el índice, el diario y los temporales. Selecciona un volumen apropiado para los temporales antes de lanzarlo.
 
 Para el recorrido del navegador instala `playwright-core` en un directorio de pruebas, apunta `NODE_PATH` a su carpeta `node_modules` y `BROWSER_PATH` al ejecutable de Chromium o Edge. El script inicia una instancia local en un puerto libre y la cierra al terminar.
 

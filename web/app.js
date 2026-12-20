@@ -173,9 +173,9 @@ modal.oncancel = (e) => {
 const activeTab = () => v.Tabs.find((tab) => tab.ID === v.ActiveTab)
 
 function rememberTab() {
-  const { Filter, Columns, Charts, Raw } = v
+  const { Filter, Columns, Charts, Raw, Order } = v
   const tab = activeTab()
-  Object.assign(tab, { Filter, Columns, Raw })
+  Object.assign(tab, { Filter, Columns, Raw, Order })
   if (c.Fields.length || tab.Charts) tab.Charts = Charts
 }
 
@@ -289,9 +289,9 @@ async function openCase(id) {
   c.Sources ??= []
   c.Fields ??= []
   if (!v.Tabs?.length) {
-    const { Filter, Columns, Charts, Raw } = v
+    const { Filter, Columns, Charts, Raw, Order } = v
     v.ActiveTab = 'principal'
-    v.Tabs = [{ ID: v.ActiveTab, Name: 'Principal', Screen: 'search', Filter, Columns, Charts: Charts?.length ? Charts : undefined, Raw }]
+    v.Tabs = [{ ID: v.ActiveTab, Name: 'Principal', Screen: 'search', Filter, Columns, Charts: Charts?.length ? Charts : undefined, Raw, Order }]
   }
   v.Rules ??= []
   const tab = activeTab()
@@ -308,6 +308,7 @@ function loadTab(tab) {
   v.Filter = tab.Filter || {}
   v.Filter.Equals ??= {}
   v.Raw = !!tab.Raw
+  v.Order = tab.Order
   v.Columns = (tab.Columns || []).filter((k) => c.Fields.includes(k))
   if (!v.Columns.length) {
     v.Columns = selected()
@@ -403,7 +404,7 @@ function navigate(next, persist = false) {
   sidebar()
   work.scrollTop = 0
   if (!c.Total && ['search', 'board', 'ai', 'rules'].includes(next)) {
-    work.innerHTML = `<div class="intake stack"><h1>Añade la primera fuente</h1><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · GZip</small></button><p>El archivo original se conserva junto a su hash SHA-256.</p></div>`
+    work.innerHTML = `<div class="intake stack"><h1>Añade la primera fuente</h1><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · 7z · RAR · GZip</small></button><p>El archivo original se conserva junto a su hash SHA-256.</p></div>`
     $('#drop').onclick = () => $('#input').click()
     if (next === 'search') mountQuickFilters($('.intake'))
     return
@@ -729,7 +730,7 @@ function detail(r, onMark) {
   const pairs = Object.entries(r.Fields)
   dialog(
     'Evento #' + num(r.ID),
-    `<p class="break event-origin">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}</p><section class="event-original stack"><h3>Registro original</h3><pre>${esc(r.Raw)}</pre></section><section id="annotate" class="stack"></section><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
+    `<p class="break event-origin">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}${r.Undated ? ' · Sin fecha utilizable' : ''}</p><section class="event-original stack"><h3>Registro original</h3><pre>${esc(r.Raw)}</pre></section><section id="annotate" class="stack"></section><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
     'drawer',
   )
   const m = r.Mark
@@ -843,11 +844,12 @@ function explore() {
   const turn = serial,
     signal = controller.signal
   const marked = v.Filter.Marked
+  const order = v.Order || v.DefaultOrder || 'ingest'
   const scopedRule = v.Filter.Rule && hasSelection(v.Filter)
   work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small><span class="spacer"></span><button id="explain">${icon('chart')}Explicar selección</button></div>
  <div class="query-tools"><form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="IP o texto"><button class="primary">Buscar</button></form><button type="button" id="filter">${icon('filter')}Filtros</button></div>
  <div class="filters"></div>${scopedRule ? '<div class="actions"><button id="globalMatches">Ver coincidencias de todo el caso</button></div>' : ''}${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
- <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><span>Orden de ingesta</span><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
+ <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><label class="row">Orden<select id="recordOrder" aria-label="Orden de registros"><option value="ingest">Orden de ingesta</option><option value="chronological">Fecha ascendente</option></select></label><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
   chips()
   if (scopedRule)
     $('#globalMatches').onclick = () => {
@@ -867,6 +869,11 @@ function explore() {
     refresh()
   }
   $('#filter').onclick = () => filterDialog()
+  $('#recordOrder').value = order
+  $('#recordOrder').onchange = (e) => {
+    v.Order = e.target.value
+    refresh()
+  }
   $('#columns').onclick = () => pick('Columns', 'Columnas visibles')
   $('#table').onclick = () => {
     v.Raw = false
@@ -952,12 +959,13 @@ function explore() {
   }
   async function load() {
     $('#prev').disabled = $('#next').disabled = true
-    const p = await api('search', { Query: { Filter: v.Filter, After: after.at(-1) } }, signal)
+    const p = await api('search', { Query: { Filter: v.Filter, Order: order, After: after.at(-1) } }, signal)
     if (turn !== serial) return
     page = p.Rows || []
     $('#range').textContent = page.length
       ? num(offset.at(-1) + 1) + ' – ' + num(offset.at(-1) + page.length)
       : '0 eventos'
+    if (order === 'chronological' && page.some((r) => r.Undated)) $('#range').textContent += ' · Incluye registros sin fecha'
     $('#prev').disabled = after.length === 1
     $('#next').disabled = !p.More
     render()
@@ -973,7 +981,7 @@ function explore() {
     load()
   }
   load()
-  api('summary', { Query: { Filter: v.Filter } }, signal).then((s) => {
+  api('summary', { Query: { Filter: v.Filter, Order: order } }, signal).then((s) => {
     if (turn === serial) timeline(s)
   })
 }

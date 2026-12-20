@@ -1,9 +1,6 @@
 package cases
 
 import (
-	"archive/zip"
-	"bufio"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -18,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Luzvader/LogAnalysis-GUI/internal/firewall"
-	"github.com/Luzvader/LogAnalysis-GUI/internal/workbook"
 	"github.com/klauspost/compress/s2"
 )
 
@@ -46,26 +42,29 @@ func (c *column) add(i int, s string) {
 	c.buf = append(c.buf, s...)
 	c.n++
 }
-func stamp(s string) int64 {
+func eventTime(s string) (time.Time, bool) {
 	if s == "" {
-		return 0
+		return time.Time{}, false
 	}
-	for _, layout := range []string{
+	for _, layout := range [...]string{
 		time.RFC3339Nano, "2006-01-02 15:04:05", "2006/01/02 15:04:05", "2006-01-02T15:04:05",
-		"2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05-07:00", "2006-01-02T15:04:05-0700",
+		"2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05 -07:00", "2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05-0700", "2006-01-02T15:04:05-0700", "2006/01/02 15:04:05Z07:00",
 		"Jan _2 2006 15:04:05", "Jan _2 2006 15:04:05:", "2006-01-02 15:04:05 UTC",
 	} {
 		if t, e := time.Parse(layout, s); e == nil {
-			return t.Unix()
+			return t, true
 		}
 	}
 	if v, e := strconv.ParseInt(s, 10, 64); e == nil && v > 0 && len(s) >= 10 {
-		for v >= 1e11 {
-			v /= 1000
+		sec, divisor := v, int64(1)
+		for sec >= 1e11 {
+			sec /= 1000
+			divisor *= 1000
 		}
-		return v
+		return time.Unix(sec, (v%divisor)*(1e9/divisor)), true
 	}
-	return 0
+	return time.Time{}, false
 }
 
 type indexer struct {
@@ -75,12 +74,15 @@ type indexer struct {
 	source       string
 	first, count int64
 	keys         map[string]bool
+	members      int
 }
 
 func (ix *indexer) parse(r io.Reader, member string) error {
 	cols := make(map[string]*column)
 	var n, size int
 	var lo, hi int64
+	var dated bool
+	times := make([]timelineTime, 0, maxRows)
 	add := func(key string, value string) {
 		c := cols[key]
 		if c == nil {
@@ -102,6 +104,9 @@ func (ix *indexer) parse(r io.Reader, member string) error {
 		if err != nil {
 			return err
 		}
+		if err := indexTimes(ix.ctx, ix.tx, id, ix.first+ix.count, times); err != nil {
+			return err
+		}
 		var buf []byte
 		for k, c := range cols {
 			buf = s2.Encode(buf[:cap(buf)], c.buf)
@@ -110,7 +115,8 @@ func (ix *indexer) parse(r io.Reader, member string) error {
 			}
 		}
 		ix.count += int64(n)
-		n, size, lo, hi = 0, 0, 0, 0
+		n, size, lo, hi, dated = 0, 0, 0, 0, false
+		times = times[:0]
 		clear(cols)
 		return nil
 	}
@@ -124,14 +130,18 @@ func (ix *indexer) parse(r io.Reader, member string) error {
 		add("raw", ev.Raw)
 		add("line", strconv.FormatInt(ev.Line, 10))
 		add("fvendor", ev.Vendor)
-		if t := stamp(ev.Fields["timestamp"]); t != 0 {
-			if lo == 0 || lo > t {
-				lo = t
+		t, valid := eventTime(ev.Fields["timestamp"])
+		times = append(times, timelineKey(t, valid))
+		if valid {
+			sec := t.Unix()
+			if !dated || lo > sec {
+				lo = sec
 			}
-			if hi == 0 || hi < t {
-				hi = t
+			if !dated || hi < sec {
+				hi = sec
 			}
-			add("ts", strconv.FormatInt(t, 10))
+			dated = true
+			add("ts", strconv.FormatInt(sec, 10))
 		}
 		for k, v := range ev.Fields {
 			if k == "vendor" {
@@ -167,68 +177,6 @@ func (ix *indexer) parse(r io.Reader, member string) error {
 		return err
 	}
 	return flush()
-}
-
-func (ix *indexer) read(f *os.File, length int64, name string) error {
-	if _, err := f.Seek(0, 0); err != nil {
-		return err
-	}
-	b := bufio.NewReader(f)
-	sig, _ := b.Peek(4)
-	switch {
-	case len(sig) >= 2 && sig[0] == 0x1f && sig[1] == 0x8b:
-		z, err := gzip.NewReader(b)
-		if err != nil {
-			return err
-		}
-		defer z.Close()
-		r := &io.LimitedReader{R: z, N: maxBytes + 1}
-		if err = ix.parse(r, ""); err != nil {
-			return err
-		}
-		if r.N == 0 {
-			return errors.New("GZip expandido supera 256 GiB")
-		}
-		return nil
-	case string(sig) == "PK\x03\x04":
-		z, err := zip.NewReader(f, length)
-		if err != nil {
-			return err
-		}
-		remaining := uint64(maxBytes)
-		if len(z.File) > 10000 {
-			return errors.New("demasiados archivos en ZIP")
-		}
-		for _, entry := range z.File {
-			if entry.UncompressedSize64 > remaining {
-				return errors.New("ZIP expandido supera 256 GiB")
-			}
-			remaining -= entry.UncompressedSize64
-			if entry.Name == "xl/workbook.xml" {
-				return workbook.Parse(ix.ctx, z, func(sheet string, r io.Reader) error { return ix.parse(r, sheet) })
-			}
-		}
-		for _, entry := range z.File {
-			if entry.FileInfo().IsDir() {
-				continue
-			}
-			if entry.Name == "manifest.json" {
-				return errors.New("usa Importar caso para los paquetes de casos")
-			}
-			r, err := entry.Open()
-			if err != nil {
-				return err
-			}
-			err = ix.parse(r, entry.Name)
-			r.Close()
-			if err != nil {
-				return fmt.Errorf("%s: %w", entry.Name, err)
-			}
-		}
-		return nil
-	default:
-		return ix.parse(b, "")
-	}
 }
 
 type checkedReader struct {
@@ -327,6 +275,11 @@ func Add(ctx context.Context, dir string, db *sql.DB, name string, r io.Reader, 
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO sources VALUES(?,?,?,?,?)", src.ID, name, src.SHA256, src.Size, src.Count); err != nil {
 		return
+	}
+	if ix.members > 1 && sourceCount == 0 && want == "" {
+		if _, err = tx.ExecContext(ctx, "UPDATE info SET view=CAST(json_set(CAST(view AS TEXT),'$.DefaultOrder',?) AS BLOB)", chronologicalOrder); err != nil {
+			return
+		}
 	}
 	err = tx.Commit()
 	return

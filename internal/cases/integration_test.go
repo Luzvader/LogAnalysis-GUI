@@ -450,11 +450,11 @@ func TestViewChangeTargetsOnlyItsAnalysisTab(t *testing.T) {
 func TestLabClocks(t *testing.T) {
 	want := time.Date(2026, 1, 2, 12, 34, 56, 0, time.UTC).Unix()
 	for _, s := range []string{"Jan  2 2026 12:34:56:", "Jan 02 2026 12:34:56", "2026-01-02T13:34:56+0100", "2026-01-02 12:34:56 UTC", "2026-01-02T12:34:56.023Z"} {
-		if got := stamp(s); got != want {
-			t.Errorf("%q => %d, want %d", s, got, want)
+		if got, ok := eventTime(s); !ok || got.Unix() != want {
+			t.Errorf("%q => %v, want %d", s, got, want)
 		}
 	}
-	if stamp("Jan  2 12:34:56") != 0 {
+	if _, ok := eventTime("Jan  2 12:34:56"); ok {
 		t.Fatal("year inferred")
 	}
 }

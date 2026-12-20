@@ -40,6 +40,8 @@ type View struct {
 	Filter          Filter
 	Rules           []Rule
 	Raw             bool
+	Order           string        `json:",omitempty"`
+	DefaultOrder    string        `json:",omitempty"`
 	Tabs            []AnalysisTab `json:",omitempty"`
 	ActiveTab       string        `json:",omitempty"`
 }
@@ -48,6 +50,7 @@ type AnalysisTab struct {
 	Columns, Charts  []string
 	Filter           Filter
 	Raw              bool
+	Order            string `json:",omitempty"`
 }
 type Rule struct {
 	Name, Kind, Source string
@@ -84,7 +87,7 @@ func (s Store) Open(id string) (*sql.DB, error) {
 	if err == nil {
 		db.SetMaxOpenConns(3)
 		// Also upgrades local cases created before event marks were introduced.
-		if _, err = db.Exec(markSchema); err != nil {
+		if _, err = db.Exec(markSchema + timelineSchema); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -118,7 +121,7 @@ func (s Store) Create(ctx context.Context, name string, view View, load func(str
  CREATE TABLE cols(block INTEGER,k TEXT,data BLOB,PRIMARY KEY(block,k)) WITHOUT ROWID;
  CREATE TABLE matches(rule TEXT,block INTEGER,mask BLOB,PRIMARY KEY(rule,block)) WITHOUT ROWID;
  CREATE TABLE runs(rule TEXT PRIMARY KEY, upto INTEGER,count INTEGER);
- `+markSchema)
+ `+markSchema+timelineSchema+"INSERT INTO timeline_complete VALUES(1);")
 	if err != nil {
 		return "", err
 	}
@@ -223,20 +226,24 @@ func validAnalysis(columns, charts []string, f Filter) bool {
 		f.From >= -62135596800 && f.To >= -62135596800 && f.From <= 253402300799 && f.To <= 253402300799
 }
 
+func validOrder(order string) bool {
+	return order == "" || order == "ingest" || order == chronologicalOrder
+}
+
 func encodeView(v View) ([]byte, error) {
-	if len(v.Tabs) > 32 || !validAnalysis(v.Columns, v.Charts, v.Filter) {
+	if len(v.Tabs) > 32 || !validOrder(v.Order) || !validOrder(v.DefaultOrder) || !validAnalysis(v.Columns, v.Charts, v.Filter) {
 		return nil, errors.New("vista fuera de los límites permitidos")
 	}
 	seen := make(map[string]bool, len(v.Tabs))
 	for _, tab := range v.Tabs {
 		if !validTabID.MatchString(tab.ID) || seen[tab.ID] || tab.Name == "" || tab.Name != strings.TrimSpace(tab.Name) ||
 			utf8.RuneCountInString(tab.Name) > 60 || strings.ContainsFunc(tab.Name, unicode.IsControl) ||
-			(tab.Screen != "search" && tab.Screen != "board") || !validAnalysis(tab.Columns, tab.Charts, tab.Filter) {
+			(tab.Screen != "search" && tab.Screen != "board") || !validOrder(tab.Order) || !validAnalysis(tab.Columns, tab.Charts, tab.Filter) {
 			return nil, errors.New("pestaña de análisis no válida")
 		}
 		seen[tab.ID] = true
 		if tab.ID == v.ActiveTab {
-			v.Columns, v.Charts, v.Filter, v.Raw = tab.Columns, tab.Charts, tab.Filter, tab.Raw
+			v.Columns, v.Charts, v.Filter, v.Raw, v.Order = tab.Columns, tab.Charts, tab.Filter, tab.Raw, tab.Order
 		}
 	}
 	if (len(v.Tabs) != 0 || v.ActiveTab != "") && !seen[v.ActiveTab] {
