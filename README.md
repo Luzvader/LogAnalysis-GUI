@@ -25,15 +25,25 @@ LogAnalysis procesa las exportaciones en el equipo donde se ejecuta. Abre la int
 
 ## Inicio rápido
 
-Con [Go](https://go.dev/dl/) instalado, ejecuta el proyecto desde el código fuente.
+### Con un paquete portable
+
+En [GitHub Releases](https://github.com/Luzvader/LogAnalysis-GUI/releases), busca el ZIP de tu sistema y arquitectura. Hay destinos de empaquetado para Windows x64, Linux x64 y ARM64, y macOS Intel y Apple Silicon. Extrae el ZIP completo. En Windows ejecuta `LogAnalysis.exe`. En Linux y macOS abre una terminal en la carpeta extraída y ejecuta `./LogAnalysis`.
+
+Para usar el ZIP solo necesitas un navegador y espacio de escritura para los casos. Si GitHub Releases todavía no tiene un ZIP, puedes arrancar desde el código fuente o [generar tu propio paquete](docs/INSTALACION.md#generar-un-zip-portable).
+
+### Desde el código fuente
+
+Instala Go 1.27.5, la versión indicada en [`go.mod`](go.mod), y Git para clonar el repositorio. La guía incluye los pasos para [Windows](docs/INSTALACION.md#instalar-go-y-git-en-windows), [Linux](docs/INSTALACION.md#instalar-go-y-git-en-linux) y [macOS](docs/INSTALACION.md#instalar-go-y-git-en-macos). En PowerShell o en una terminal de Linux o macOS, comprueba los requisitos y arranca la aplicación.
 
 ```sh
+go version
+git --version
 git clone https://github.com/Luzvader/LogAnalysis-GUI.git
 cd LogAnalysis-GUI
 go run .
 ```
 
-El navegador abre la aplicación. Si ya tienes un paquete, extrae el ZIP completo y ejecuta `LogAnalysis.exe` o `./LogAnalysis`. Para un servidor sin escritorio, consulta [acceso web por SSH o HTTPS](docs/INSTALACION.md#servidor-sin-escritorio).
+En el primer arranque desde el código fuente, Go descarga las dependencias. Si el navegador no se abre, copia la URL privada completa que aparece en la consola. Para un servidor sin escritorio, consulta [acceso web por SSH o HTTPS](docs/INSTALACION.md#servidor-sin-escritorio).
 
 > [!TIP]
 > Prueba **Explorar registros de ejemplo** en la pantalla inicial. En **Detecciones**, selecciona **Denegaciones de red** y pulsa **Ejecutar y guardar**. La muestra contiene 420 coincidencias. Abre una, añade una nota y vuelve a ella con <kbd>Alt</kbd> + <kbd>G</kbd>.
