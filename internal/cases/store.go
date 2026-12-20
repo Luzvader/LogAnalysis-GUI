@@ -50,12 +50,23 @@ func NewID() string { return strings.ToLower(rand.Text()) }
 
 type Store struct{ Root string }
 
-func (s Store) Open(id string) (*sql.DB, error) {
+func (s Store) indexPath(id string) (string, error) {
 	if !validID.MatchString(id) {
-		return nil, errors.New("identificador de caso inválido")
+		return "", errors.New("identificador de caso inválido")
 	}
 	p := filepath.Join(s.Root, id, "index.db")
-	if _, err := os.Stat(p); err != nil {
+	_, err := os.Stat(p)
+	return p, err
+}
+
+func (s Store) CheckCase(id string) error {
+	_, err := s.indexPath(id)
+	return err
+}
+
+func (s Store) Open(id string) (*sql.DB, error) {
+	p, err := s.indexPath(id)
+	if err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", filepath.ToSlash(p)+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-16384)")

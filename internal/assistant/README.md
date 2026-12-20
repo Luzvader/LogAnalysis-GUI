@@ -26,6 +26,12 @@ El contexto del caso incluye el total filtrado, hasta 80 nombres de campos y has
 
 Las frecuencias por campo se calculan de forma independiente. Para estudiar una combinación, filtra la tabla primero. La IA propone columnas, hasta tres filtros de igualdad con valores observados y hasta cuatro gráficos por campo. Solo se admiten campos del resumen. No se ejecutan código, consultas SQL ni herramientas del modelo. Contrasta sus conclusiones con los registros originales.
 
+## Filtros rápidos de IA en el Explorador
+
+Configura `LOGANALYSIS_AI_ENDPOINT` y `LOGANALYSIS_AI_MODEL` en el servidor. Si el proveedor requiere una clave, usa `LOGANALYSIS_AI_KEY`. En el Explorador, pulsa **Activar análisis automático** y revisa el destino y el alcance antes de autorizar los envíos de ese caso. La autorización se conserva en memoria hasta que la desactives, reinicies LogAnalysis o cambie la configuración del proveedor.
+
+Cada partición de hasta 4096 eventos aporta recuentos de acción, protocolo y puerto de destino. Para cada campo se envían hasta 48 valores permitidos, el recuento de los demás valores y el de eventos sin valor. El Explorador muestra cuántos eventos se procesaron y cuántas particiones respondió el proveedor. Las propuestas muestran el recuento de coincidencias del caso calculado localmente y el clic combina los filtros con la vista abierta.
+
 ## Presupuesto y RTK
 
 Se conservan los últimos tres turnos, con hasta 400 bytes por pregunta anterior y 800 por respuesta anterior. La pregunta actual admite 2400 bytes. Se limita la petición a 24 KiB, la generación a 1000 tokens y la respuesta a 128 KiB y 90 segundos. Los contadores de tokens proceden de `usage` cuando el proveedor los facilita. El ahorro indicado en bytes compara el cuerpo con otro que usa los mismos agregados en JSON compacto.
