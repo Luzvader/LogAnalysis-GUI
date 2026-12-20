@@ -67,7 +67,7 @@ El código de LogAnalysis se distribuye bajo [Apache 2.0](LICENSE). Las reglas e
 
 ## Compatibilidad
 
-Los lectores cubren variantes de Fortinet, Palo Alto, Check Point, WatchGuard, SonicWall, Cisco, Juniper, Sophos, pfSense, Netfilter, Proxmox y Windows Firewall. Se admiten texto, syslog, CSV/TSV, CEF, LEEF, JSON, JSONL, XML, XLSX, ZIP y GZip. La [matriz de formatos](internal/firewall/README.md) indica qué campos se interpretan y qué variantes requieren revisión.
+Los lectores cubren variantes de Fortinet, Palo Alto, Check Point, WatchGuard, SonicWall, Cisco, Juniper, Sophos, pfSense, Netfilter, Proxmox y Windows Firewall. Se admiten texto, syslog, CSV/TSV, CEF, LEEF, JSON, JSONL, XML, XLSX, ZIP, 7z, RAR4, RAR5 y GZip. Los archivos con varios logs se pueden explorar como una sola secuencia cronológica. La [matriz de formatos](internal/firewall/README.md) indica qué campos se interpretan y qué variantes requieren revisión.
 
 > [!IMPORTANT]
 > Los casos y los ZIP contienen datos sensibles y se guardan sin cifrado propio. Protégelos en el almacenamiento. El asistente solo contacta al proveedor cuando confirmas el envío. El resumen puede incluir IP y texto de la conversación.

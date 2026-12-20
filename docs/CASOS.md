@@ -5,8 +5,8 @@
 ## Crear un caso
 
 1. Abre **Casos → Nuevo caso** y usa un nombre que distinga la investigación. Para una prueba sin datos propios, el inicio ofrece un laboratorio sintético.
-2. Pulsa **Añadir logs** o arrastra archivos al área de trabajo. Cada fuente se guarda por separado. Si se cancela una carga múltiple, las fuentes ya confirmadas permanecen.
-3. En **Fuentes** contrasta el número de eventos, el tamaño y el SHA-256 con los originales. **Ver eventos** aplica un filtro por fuente. Para un ZIP con varios archivos o un XLSX con varias hojas, abre **Filtros**, selecciona la fuente y elige **Archivo interno u hoja**. El selector muestra la cantidad de eventos indexados de cada elemento.
+2. Pulsa **Añadir logs** o arrastra archivos al área de trabajo. Cada fuente se guarda por separado. Los ZIP, 7z y RAR4/RAR5 se abren como una sola fuente. Si falla un miembro, se descarta esa fuente completa. Si se cancela una carga múltiple, las fuentes ya confirmadas permanecen.
+3. En **Fuentes** contrasta el número de eventos, el tamaño y el SHA-256 con los originales. **Ver eventos** aplica un filtro por fuente. Para un ZIP, 7z o RAR con varios archivos, o un XLSX con varias hojas, abre **Filtros**, selecciona la fuente y elige **Archivo interno u hoja**. El selector muestra la cantidad de eventos indexados de cada elemento.
 
 Para investigar dos proyectos a la vez, abre el selector de casos y usa Ctrl + clic o ⌘ + clic sobre el segundo. Cada caso conserva su vista. Evita editar la misma vista en dos pestañas, ya que prevalece la última escritura.
 
@@ -25,6 +25,8 @@ El icono a la izquierda de la fila guarda el evento como **Por revisar**. Tambi�
 ## Explorar y comparar
 
 Pulsa **Tabla** o **Raw** para alternar la presentación sin cambiar de página. **Columnas** muestra los campos disponibles en todas las fuentes. Elige los que sirvan para contrastar tu hipótesis y pulsa **Aplicar**.
+
+En **Orden**, elige **Fecha ascendente** para combinar los eventos de todos los miembros y fuentes del caso. Los empates conservan el orden por número de evento. Los registros sin fecha aparecen al final. Cuando la primera fuente es un archivo comprimido con eventos en varios miembros, esa opción queda como predeterminada. Los casos anteriores abren con **Orden de ingesta** hasta que cambies la selección. Cada pestaña guarda su filtro y orden en el caso y en la copia exportada.
 
 La búsqueda de texto consulta el registro raw sin distinguir mayúsculas. Los valores elegidos desde la ficha o **Filtros** se comparan por igualdad exacta. Cada campo admite un valor a la vez. Los filtros de distintos campos se combinan. Pulsa una barra para acotar el intervalo. Las horas sin zona se interpretan como UTC en la gráfica. El [documento de límites](LIMITES.md) explica las fechas incompletas.
 

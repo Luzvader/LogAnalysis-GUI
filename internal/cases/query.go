@@ -46,9 +46,11 @@ func SourceMembers(ctx context.Context, db *sql.DB, source string) ([]Member, er
 type Query struct {
 	Filter Filter
 	After  int64
+	Order  string
 	Charts []string
 }
 type Row struct {
+	Undated             bool  `json:",omitempty"`
 	Mark                *Mark `json:",omitempty"`
 	ID, Line            int64
 	Source, Member, Raw string
@@ -132,21 +134,38 @@ func loadCols(ctx context.Context, tx *sql.Tx, b block, keys []string) (batch, e
 
 var done = errors.New("page complete")
 
-func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(block, batch, []int) error) error {
+func validateQuery(ctx context.Context, tx *sql.Tx, q Query) error {
 	f := q.Filter
 	if len(f.Equals) > 64 || len(q.Charts) > 12 {
 		return errors.New("demasiados campos en la consulta")
 	}
+	if f.Rule == "" {
+		return nil
+	}
+	var stale bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM runs WHERE rule=? AND upto<(SELECT SUM(n) FROM sources))", f.Rule).Scan(&stale)
+	if err == nil && stale {
+		return errors.New("hay fuentes nuevas, vuelve a ejecutar la regla en Detecciones")
+	}
+	return err
+}
+
+func matchesFields(d batch, i int, equals map[string]string, needle string) bool {
+	for k, v := range equals {
+		if col := d["f"+k]; i >= len(col) || col[i] == absent || col[i] != v {
+			return false
+		}
+	}
+	return needle == "" || strings.Contains(strings.ToLower(d.get("raw", i)), needle)
+}
+
+func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(block, batch, []int) error) error {
+	f := q.Filter
+	if err := validateQuery(ctx, tx, q); err != nil {
+		return err
+	}
 	query := "SELECT b.id,source,member,first,n,lo,hi"
 	if f.Rule != "" {
-		var stale bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM runs WHERE rule=? AND upto<(SELECT SUM(n) FROM sources))", f.Rule).Scan(&stale)
-		if err != nil {
-			return err
-		}
-		if stale {
-			return errors.New("hay fuentes nuevas, vuelve a ejecutar la regla en Detecciones")
-		}
 		query += ",mask FROM blocks b JOIN matches m ON m.block=b.id AND m.rule=?"
 	} else {
 		query += " FROM blocks b"
@@ -220,7 +239,6 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 			return e
 		}
 		selected := make([]int, 0, b.n)
-	row:
 		for i := 0; i < b.n; i++ {
 			if marked && marks[b.first+int64(i)] == nil {
 				continue
@@ -229,17 +247,12 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 				continue
 			}
 			if f.From != 0 || f.To != 0 {
-				t, _ := strconv.ParseInt(d.get("ts", i), 10, 64)
-				if t == 0 || f.From != 0 && t < f.From || f.To != 0 && t > f.To {
+				t, err := strconv.ParseInt(d.get("ts", i), 10, 64)
+				if err != nil || f.From != 0 && t < f.From || f.To != 0 && t > f.To {
 					continue
 				}
 			}
-			for k, v := range f.Equals {
-				if col := d["f"+k]; i >= len(col) || col[i] == absent || col[i] != v {
-					continue row
-				}
-			}
-			if needle != "" && !strings.Contains(strings.ToLower(d.get("raw", i)), needle) {
+			if !matchesFields(d, i, f.Equals, needle) {
 				continue
 			}
 			selected = append(selected, i)
@@ -253,12 +266,39 @@ func walk(ctx context.Context, tx *sql.Tx, q Query, keys []string, visit func(bl
 	return rows.Err()
 }
 
+func (p *Page) limitReached(size int) bool {
+	p.More = len(p.Rows) >= 100 || size > 2<<20
+	return p.More
+}
+
+func (p *Page) appendRow(b block, d batch, i int, mark *Mark, undated bool, size *int) {
+	line, _ := strconv.ParseInt(d.get("line", i), 10, 64)
+	row := Row{Undated: undated, Mark: mark, ID: b.first + int64(i), Line: line,
+		Source: b.source, Member: b.member, Raw: d.get("raw", i), Fields: d.event(i)}
+	*size += len(row.Raw)
+	for k, v := range row.Fields {
+		*size += len(k) + len(v)
+	}
+	p.Rows = append(p.Rows, row)
+}
+
 func Search(ctx context.Context, db *sql.DB, q Query) (p Page, err error) {
+	if !validOrder(q.Order) {
+		return p, errors.New("orden de registros no válido")
+	}
+	if q.Order == chronologicalOrder || q.Filter.From != 0 || q.Filter.To != 0 {
+		if err = ensureTimeline(ctx, db); err != nil {
+			return
+		}
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return
 	}
 	defer tx.Rollback()
+	if q.Order == chronologicalOrder {
+		return searchTimeline(ctx, tx, q)
+	}
 	size := 0
 	err = walk(ctx, tx, q, []string{"line"}, func(b block, _ batch, sel []int) error {
 		d, e := loadCols(ctx, tx, b, nil)
@@ -270,18 +310,15 @@ func Search(ctx context.Context, db *sql.DB, q Query) (p Page, err error) {
 			return e
 		}
 		for _, i := range sel {
-			if len(p.Rows) >= 100 || size > 2<<20 {
-				p.More = true
+			undated := d.get("ts", i) == ""
+			if undated && d.get("ftimestamp", i) != "" {
+				_, valid := eventTime(d.get("ftimestamp", i))
+				undated = !valid
+			}
+			if p.limitReached(size) {
 				return done
 			}
-			line, _ := strconv.ParseInt(d.get("line", i), 10, 64)
-			id := b.first + int64(i)
-			row := Row{marks[id], id, line, b.source, b.member, d.get("raw", i), d.event(i)}
-			size += len(row.Raw)
-			for k, v := range row.Fields {
-				size += len(k) + len(v)
-			}
-			p.Rows = append(p.Rows, row)
+			p.appendRow(b, d, i, marks[b.first+int64(i)], undated, &size)
 		}
 		return nil
 	})
@@ -292,6 +329,11 @@ func Search(ctx context.Context, db *sql.DB, q Query) (p Page, err error) {
 }
 
 func Summarize(ctx context.Context, db *sql.DB, q Query) (s Summary, err error) {
+	if q.Order == chronologicalOrder || q.Filter.From != 0 || q.Filter.To != 0 {
+		if err = ensureTimeline(ctx, db); err != nil {
+			return
+		}
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return
@@ -299,8 +341,9 @@ func Summarize(ctx context.Context, db *sql.DB, q Query) (s Summary, err error) 
 	defer tx.Rollback()
 	q.After = 0
 	var hi int64
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce(min(nullif(lo,0)),0),coalesce(max(hi),0)
-		FROM blocks WHERE (?='' OR source=?) AND (?='' OR member=?)`,
+	if err = tx.QueryRowContext(ctx, `SELECT coalesce(min(lo),0),coalesce(max(hi),0)
+		FROM blocks WHERE (lo!=0 OR hi!=0 OR EXISTS (SELECT 1 FROM cols WHERE block=blocks.id AND k='ts'))
+		AND (?='' OR source=?) AND (?='' OR member=?)`,
 		q.Filter.Source, q.Filter.Source, q.Filter.Member, q.Filter.Member).Scan(&s.Start, &hi); err != nil {
 		return
 	}
@@ -321,8 +364,8 @@ func Summarize(ctx context.Context, db *sql.DB, q Query) (s Summary, err error) 
 	err = walk(ctx, tx, q, keys, func(b block, d batch, sel []int) error {
 		for _, i := range sel {
 			s.Total++
-			t, _ := strconv.ParseInt(d.get("ts", i), 10, 64)
-			if bin := (t - s.Start) / s.Step; t != 0 && bin >= 0 && bin < int64(len(s.Bins)) {
+			t, err := strconv.ParseInt(d.get("ts", i), 10, 64)
+			if bin := (t - s.Start) / s.Step; err == nil && bin >= 0 && bin < int64(len(s.Bins)) {
 				s.Bins[bin]++
 			} else {
 				s.Undated++

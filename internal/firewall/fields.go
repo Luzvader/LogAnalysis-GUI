@@ -72,7 +72,8 @@ func brand(f map[string]string) string {
 }
 
 var timezone = regexp.MustCompile("^([+-][0-9]{2}):?([0-9]{2})$")
-var sysTime = regexp.MustCompile("^(?:<[0-9]{1,3}>[0-9]? *)?([0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9:.]+(?:Z|[-+][0-9:]+)?|[A-Z][a-z]{2} +[0-9]{1,2} (?:[0-9]{4} )?[0-9:]+)")
+var localClock = regexp.MustCompile(`^[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?$`)
+var sysTime = regexp.MustCompile("^(?:<[0-9]{1,3}>[0-9]? *)?([0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9:.,]+(?:Z| ?[-+][0-9:]+| UTC)?|[A-Z][a-z]{2} +[0-9]{1,2} (?:[0-9]{4} )?[0-9:]+)")
 
 func stamp(f map[string]string, raw string) string {
 	stamp := first(f, "timestamp", "time_generated", "generatedtime", "timegenerated", "devtime", "datetime", "starttime", "start", "rt", "eventcreated")
@@ -87,9 +88,8 @@ func stamp(f map[string]string, raw string) string {
 	}
 	if stamp == "" {
 		if match := sysTime.FindStringSubmatch(raw); match != nil {
-			return match[1]
+			stamp = match[1]
 		}
-		return ""
 	}
 	if n, err := strconv.ParseInt(stamp, 10, 64); err == nil {
 		switch len(stamp) {
@@ -103,16 +103,35 @@ func stamp(f map[string]string, raw string) string {
 			return time.Unix(0, n).UTC().Format(time.RFC3339Nano)
 		}
 	}
-	if len(stamp) == 19 && stamp[4] == '-' && stamp[10] == ' ' {
-		zone := first(f, "tz", "timezone")
+	return TimestampWithZone(stamp, first(f, "tz", "timezone"))
+}
+
+// TimezoneField identifies stored source fields that can provide a missing zone.
+func TimezoneField(name string) string {
+	switch k := fold(name); k {
+	case "tz", "timezone":
+		return k
+	default:
+		return ""
+	}
+}
+
+// TimestampWithZone applies a device offset to a timestamp with no explicit zone.
+func TimestampWithZone(stamp, zone string) string {
+	if zone != "" && localClock.MatchString(stamp) {
 		if zone == "UTC" || zone == "Z" {
-			return stamp[:10] + "T" + stamp[11:] + "Z"
+			return zonedClock(stamp, "Z")
 		}
 		if m := timezone.FindStringSubmatch(zone); m != nil {
-			return stamp[:10] + "T" + stamp[11:] + m[1] + ":" + m[2]
+			return zonedClock(stamp, m[1]+":"+m[2])
 		}
 	}
 	return stamp
+}
+
+func zonedClock(stamp, zone string) string {
+	date := strings.ReplaceAll(stamp[:10], "/", "-")
+	return date + "T" + stamp[11:] + zone
 }
 
 func normalize(e *Event) {
