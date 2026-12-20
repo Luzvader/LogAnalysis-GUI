@@ -8,15 +8,41 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/Luzvader/LogAnalysis-GUI/internal/assistant"
 )
 
 func TestPackage(t *testing.T) {
+	root := t.TempDir()
+	docs := map[string][]byte{
+		"docs/INSTALACION.md": []byte("# Instalación\r\nGuía de prueba.\r\n"),
+		"CTFs/README.md":      []byte("# Retos\n"),
+		"CTFs/lab/notas.txt":  []byte("Ejemplo sintético\n"),
+	}
+	for name, content := range docs {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "docs"), filepath.Join(root, "CTFs", "enlace")); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		t.Logf("No se pudo crear el enlace de prueba: %v", err)
+	}
 	for _, goos := range []string{"windows", "linux"} {
+		app := "LogAnalysis"
 		name := "rtk"
 		if goos == "windows" {
+			app += ".exe"
 			name += ".exe"
 		}
 		var source bytes.Buffer
@@ -56,8 +82,16 @@ func TestPackage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		files["LogAnalysis"] = []byte("app")
+		files[app] = []byte("app")
 		files["LICENSE"] = []byte("app-license")
+		if err := addPackageFiles(root, files); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range docs {
+			if !bytes.Equal(files[name], want) {
+				t.Fatalf("incorrect contents: %s", name)
+			}
+		}
 		var output bytes.Buffer
 		if err := writeZIP(&output, files); err != nil {
 			t.Fatal(err)
@@ -66,8 +100,8 @@ func TestPackage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(z.File) != 4 {
-			t.Fatalf("expected 4 files, got %d", len(z.File))
+		if len(z.File) != 4+len(docs) {
+			t.Fatalf("expected %d files, got %d", 4+len(docs), len(z.File))
 		}
 		for _, file := range z.File {
 			f, err := file.Open()
@@ -79,7 +113,11 @@ func TestPackage(t *testing.T) {
 			if err != nil || !bytes.Equal(data, files[file.Name]) {
 				t.Fatalf("invalid entry %s", file.Name)
 			}
-			if (file.Name == name || file.Name == "LogAnalysis") != (file.Mode()&0111 != 0) {
+			mode := os.FileMode(0644)
+			if file.Name == name || file.Name == app {
+				mode = 0755
+			}
+			if file.Mode() != mode {
 				t.Fatalf("wrong mode: %s", file.Name)
 			}
 		}
