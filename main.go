@@ -113,6 +113,8 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 	switch op {
 	case "info":
 		return cases.Info(ctx, db, id)
+	case "members":
+		return cases.SourceMembers(ctx, db, in.Query.Filter.Source)
 	case "save":
 		return true, cases.Save(ctx, db, in.View)
 	case "mark":

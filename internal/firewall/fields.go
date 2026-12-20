@@ -77,9 +77,12 @@ var sysTime = regexp.MustCompile("^(?:<[0-9]{1,3}>[0-9]? *)?([0-9]{4}[-/][0-9]{2
 func stamp(f map[string]string, raw string) string {
 	stamp := first(f, "timestamp", "time_generated", "generatedtime", "timegenerated", "devtime", "datetime", "starttime", "start", "rt", "eventcreated")
 	if stamp == "" {
-		stamp = strings.TrimSpace(f["date"] + " " + f["time"])
-		if stamp == "" {
-			stamp = first(f, "eventtime", "ftntfgteventtime", "receivetime", "syslogtime")
+		date, clock := first(f, "date"), first(f, "time")
+		stamp = strings.TrimSpace(date + " " + clock)
+		if date == "" || clock == "" {
+			if fallback := first(f, "eventtime", "ftntfgteventtime", "receivetime", "syslogtime"); fallback != "" {
+				stamp = fallback
+			}
 		}
 	}
 	if stamp == "" {

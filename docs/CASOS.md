@@ -6,7 +6,7 @@
 
 1. Abre **Casos → Nuevo caso** y usa un nombre que distinga la investigación. Para una prueba sin datos propios, el inicio ofrece un laboratorio sintético.
 2. Pulsa **Añadir logs** o arrastra archivos al área de trabajo. Cada fuente se guarda por separado. Si se cancela una carga múltiple, las fuentes ya confirmadas permanecen.
-3. En **Fuentes** contrasta el número de eventos, el tamaño y el SHA-256 con los originales. **Ver eventos** aplica un filtro por fuente.
+3. En **Fuentes** contrasta el número de eventos, el tamaño y el SHA-256 con los originales. **Ver eventos** aplica un filtro por fuente. Para un ZIP con varios archivos o un XLSX con varias hojas, abre **Filtros**, selecciona la fuente y elige **Archivo interno u hoja**. El selector muestra la cantidad de eventos indexados de cada elemento.
 
 Para investigar dos proyectos a la vez, abre el selector de casos y usa Ctrl + clic o ⌘ + clic sobre el segundo. Cada caso conserva su vista. Evita editar la misma vista en dos pestañas, ya que prevalece la última escritura.
 

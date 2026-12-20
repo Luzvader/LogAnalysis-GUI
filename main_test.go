@@ -34,7 +34,7 @@ func TestWebCase(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	for _, p := range []string{"list", "new", "add", "import", "info", "search", "save", "run", "summary", "ai", "export"} {
+	for _, p := range []string{"list", "new", "add", "import", "info", "members", "search", "save", "run", "summary", "ai", "export"} {
 		call(p, "{}", "", 401)
 	}
 	var id string

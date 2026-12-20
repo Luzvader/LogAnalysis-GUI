@@ -1,0 +1,8 @@
+date,time,tz,eventtime,devid,logid,type,subtype,vd,srcip,srcport,dstip,dstport,proto,action,action,policyid,qname,httpmethod,hostname,url,msg
+2026-02-13,09:35:06,+0530,1770955506123456789,FGT-QA,0000000013,traffic,forward,root,192.0.2.10,51000,198.51.100.10,443,6,close,reviewed,3,,,,"https://web.example/?a=1,b=2","Closed, with note"
+2026-02-13,,+0000,1770955507123456789,FGT-QA,0000000013,traffic,forward,root,2001:db8:1::10,,2001:db8:2::10,,58,deny,reviewed,0,,,,,Partial date
+,04:05:10,,1770955510,FGT-QA,1500054000,utm,dns,root,2001:db8:1::50,53500,2001:db8:2::53,53,17,,,7,resolver.example.,,,,Partial time
+2026-02-13,04:05:11,+0000,1770955511,FGT-QA,0316013056,utm,webfilter,root,192.0.2.60,51060,198.51.100.60,443,6,blocked,reviewed,8,,GET,web.example,https://web.example/report,"Line A
+Line ""B"""
+2026-02-13,,,,FGT-QA,0101039424,event,vpn,root,,,,,,tunnel-up,,,,,,Partial date with no fallback
+,,,,FGT-QA,0100032001,event,system,root,192.0.2.20,,198.51.100.20,,,login,,,,,,Time removed
