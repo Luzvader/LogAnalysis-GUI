@@ -9,16 +9,29 @@ const assert = require('node:assert/strict')
 const http = require('node:http')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'LogAnalysis-test-'))
 const proc = spawn(process.argv[2], ['-listen', '127.0.0.1:0', '-no-browser', '-data', dir], {
-  env: { ...process.env, LOGANALYSIS_TOKEN: '', LOGANALYSIS_AI_ENDPOINT: '' },
+  env: { ...process.env, LOGANALYSIS_TOKEN: '', LOGANALYSIS_AI_ENDPOINT: '', LOGANALYSIS_AI_MODEL: '', LOGANALYSIS_AI_KEY: '' },
   windowsHide: true,
 })
-let requests = 0, lastBody
+let requests = 0, lastBody, lastAuthorization
+const modelLookups = []
 const ai = http.createServer((r, w) => {
   let body = ''
   r.on('data', (x) => (body += x))
   r.on('end', () => {
+    if (r.method === 'GET') {
+      assert.equal(r.headers.authorization, undefined)
+      assert.equal(body, '')
+      modelLookups.push(r.url)
+      w.setHeader('Content-Type', 'application/json')
+      if (r.url === '/v1/models') {
+        return w.end(JSON.stringify({ data: [{ id: 'example' }, { id: 'another:test' }] }))
+      }
+      assert.equal(r.url, '/api/ps')
+      return w.end(JSON.stringify({ models: [{ name: 'example', model: 'example' }] }))
+    }
     requests++
     lastBody = body
+    lastAuthorization = r.headers.authorization
     assert(!body.includes('FW-LAB') && !body.includes('Anotación reservada'))
     w.end(
       JSON.stringify({
@@ -41,9 +54,21 @@ async function run() {
   const url = first.toString().match(/http:\/\/[^\s]+/)[0]
   ai.listen(0, '127.0.0.1')
   await once(ai, 'listening')
+  const endpoint = 'http://127.0.0.1:' + ai.address().port + '/v1/chat/completions'
+  const explicitAPI = 'https://api.example.invalid/v1/chat/completions'
+  const providerKey = 'synthetic-provider-key'
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true })
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   const issues = []
+  const discoveryEndpoints = []
+  await p.route((url) => url.pathname === '/api/ai-models', (route) => {
+    const body = route.request().postDataJSON()
+    const target = body.AI.endpoint
+    assert.deepEqual(body, { AI: { endpoint: target } })
+    discoveryEndpoints.push(target)
+    // Keep the entire fixture isolated from any Ollama server on the normal local port.
+    return target === endpoint ? route.continue() : route.fulfill({ json: [] })
+  })
   p.on('pageerror', (e) => issues.push(e.message))
   p.on('console', (m) => {
     if (m.type() === 'error') issues.push(m.text())
@@ -59,6 +84,53 @@ async function run() {
     await p.goto(url)
     await wait('#demo')
     await screenshot('start')
+    await click('#settings')
+    await wait('#modal h2:text-is("Configuración")')
+    await wait('#aiDiscoveryStatus:has-text("no ofrece modelos")')
+    assert.equal(await p.isVisible('#discoveredModels'), false)
+    await p.selectOption('#theme', 'light')
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'light')
+    await screenshot('settings-light')
+    await p.fill('#aiEndpoint', explicitAPI)
+    await p.locator('#aiDiscovery').waitFor({ state: 'hidden' })
+    await p.fill('#aiModel', 'manual-cloud-model')
+    await click('#saveAI')
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('ai-settings'))?.model === 'manual-cloud-model')
+    await click('#close')
+    await click('#settings')
+    assert.equal(await p.inputValue('#aiEndpoint'), explicitAPI)
+    assert.equal(await p.inputValue('#aiModel'), 'manual-cloud-model')
+    assert.equal(await p.isVisible('#aiDiscovery'), false)
+    await p.fill('#aiEndpoint', endpoint)
+    await p.fill('#aiKey', providerKey)
+    await wait('#discoveredModels')
+    assert.match(await p.locator('#discoveredModels option[value="example"]').textContent(), /en memoria/i)
+    assert.equal(await p.locator('#discoveredModels option[value="another:test"]').count(), 1)
+    assert.deepEqual(modelLookups, ['/v1/models', '/api/ps'])
+    await Promise.all([
+      p.waitForResponse((response) => new URL(response.url()).pathname === '/api/ai-models' && response.ok()),
+      click('#refreshModels'),
+    ])
+    await p.selectOption('#discoveredModels', 'example')
+    assert.equal(await p.inputValue('#aiModel'), 'example')
+    await click('#saveAI')
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('ai-settings'))?.model === 'example')
+    assert.equal(requests, 0)
+    assert.equal(discoveryEndpoints.includes(explicitAPI), false)
+    assert.doesNotMatch(
+      await p.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])),
+      /synthetic-provider-key/,
+    )
+    await p.reload()
+    await wait('#demo')
+    assert.equal(await p.getAttribute('html', 'data-theme'), 'light')
+    await click('#settings')
+    assert.equal(await p.inputValue('#aiEndpoint'), endpoint)
+    assert.equal(await p.inputValue('#aiModel'), 'example')
+    assert.equal(await p.inputValue('#aiKey'), '')
+    await wait('#discoveredModels')
+    await p.selectOption('#theme', 'dark')
+    await click('#close')
     await click('#demo')
     await wait('tbody tr')
     await wait('.bars')
@@ -175,6 +247,15 @@ async function run() {
       await wait('td .bad')
       await click('#clear')
     }
+    await click('#settings')
+    await p.fill('#aiKey', providerKey)
+    const validated = p.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/ai-settings' && response.ok(),
+    )
+    await click('#saveAI')
+    await validated
+    await wait('#saveAI:enabled')
+    await click('#close')
     await p.keyboard.press('Alt+i')
     await wait('#chat')
     await p.fill('#question', 'Vista de denegaciones')
@@ -189,8 +270,9 @@ async function run() {
       await screenshot('chat')
       await p.setViewportSize({ width: 1440, height: 900 })
     }
-    await p.fill('#endpoint', 'http://127.0.0.1:' + ai.address().port + '/v1/chat/completions')
-    await p.fill('#model', 'example')
+    assert.equal(await p.inputValue('#endpoint'), endpoint)
+    assert.equal(await p.inputValue('#model'), 'example')
+    assert.equal(await p.inputValue('#key'), providerKey)
     await p.fill('#question', 'Vista de denegaciones')
     await p.locator('#question').press('Control+Enter')
     await wait('#send')
@@ -198,6 +280,8 @@ async function run() {
     await click('#send')
     await wait('#answers button:text-is("Aplicar vista propuesta")')
     assert.equal(requests, 1)
+    assert.equal(JSON.parse(lastBody).model, 'example')
+    assert.equal(lastAuthorization, 'Bearer ' + providerKey)
     await p.fill('.search input', 'selection ABA')
     await p.locator('.search input').press('Enter')
     await wait('#hits:text-is("0 eventos")')
@@ -219,6 +303,9 @@ async function run() {
     assert.equal(await p.locator('#explainTotal').textContent(), '420')
     assert.equal(await p.locator('#explainUndated').textContent(), '0')
     await click('summary:text-is("Interpretación opcional con IA")')
+    assert.equal(await p.inputValue('#explainEndpoint'), endpoint)
+    assert.equal(await p.inputValue('#explainModel'), 'example')
+    assert.equal(await p.inputValue('#explainKey'), providerKey)
     await p.uncheck('#omitHistory')
     await click('#previewExplanation')
     await wait('#send')
@@ -237,6 +324,7 @@ async function run() {
     await wait('#interpretation pre:text-is("Prueba local")')
     assert.equal(requests, 2)
     assert.equal(lastBody, reviewed)
+    assert.equal(lastAuthorization, 'Bearer ' + providerKey)
     assert.equal(await p.locator('#explainTotal').textContent(), '420')
     await p.uncheck('#omitIPs')
     assert.equal(await p.locator('#interpretation pre').count(), 0)
@@ -266,6 +354,12 @@ async function run() {
     await wait('h1:text-is("Explorador")')
     await wait('.chip:has-text("action = deny")')
     await wait('#hits:text-is("420 eventos")')
+    await nav('ai')
+    await click('.connection summary')
+    await p.fill('#endpoint', endpoint.replace('/v1/', '/alternate/v1/'))
+    assert.equal(await p.inputValue('#key'), '')
+    await p.fill('#model', 'temporary-override')
+    await click('#hideChat')
     await nav('notes')
     await p.fill('#notes', 'Proof <script> test')
     await click('#save')
@@ -294,8 +388,17 @@ async function run() {
     assert.match(await p.inputValue('#code'), /signature-base/)
     await nav('ai')
     assert.equal(await p.inputValue('#question'), '')
-    assert.equal(await p.inputValue('#model'), '')
+    assert.equal(await p.inputValue('#model'), 'example')
     assert.equal(await p.locator('#answers strong').count(), 0)
+    await click('#chatSettings')
+    await click('#resetAI')
+    assert.equal(await p.evaluate(() => localStorage.getItem('ai-settings')), null)
+    assert.equal(await p.inputValue('#aiEndpoint'), 'http://127.0.0.1:11434/v1/chat/completions')
+    assert.equal(await p.inputValue('#aiModel'), '')
+    assert.equal(await p.inputValue('#aiKey'), '')
+    await click('#close')
+    assert.equal(await p.inputValue('#model'), '')
+    assert.equal(await p.inputValue('#key'), '')
     await click('#hideChat')
     await nav('saved')
     await wait('#hits:text-is("2 eventos")')
@@ -307,6 +410,11 @@ async function run() {
     await nav('search')
     await wait('td .bad')
     await p.setViewportSize({ width: 390, height: 844 })
+    await click('#toggleMenu')
+    await click('#settings')
+    assert.equal(await p.locator('#modal').evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+    await screenshot('settings-mobile')
+    await click('#close')
     await click('#toggleMenu')
     await wait('#rail')
     assert.equal(await p.evaluate(() => document.activeElement.id), 'cases')
@@ -497,7 +605,7 @@ async function run() {
     await wait('#hits:text-is("5 eventos")')
     assert.deepEqual(issues, [])
     console.log(
-      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, field coverage, sidebar, settings, shortcuts, demo, timeline, paging, raw, detail, columns, search, charts, Sigma, YARA, detection scope, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard',
+      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, field coverage, sidebar, settings, local model discovery, shortcuts, demo, timeline, paging, raw, detail, columns, search, charts, Sigma, YARA, detection scope, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard',
     )
   } catch (e) {
     await screenshot('failure')

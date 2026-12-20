@@ -1,6 +1,6 @@
 # Instalación y acceso web
 
-[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](CASOS.md)
+[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Configurar la IA](#configurar-la-ia) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](CASOS.md)
 
 ## Requisitos
 
@@ -29,6 +29,16 @@ Busca el ZIP de tu sistema y arquitectura en [GitHub Releases](https://github.co
 1. Extrae el ZIP completo en una carpeta y conserva todos sus archivos juntos.
 2. En **Windows**, abre `LogAnalysis.exe` o ejecuta `.\LogAnalysis.exe` desde PowerShell en esa carpeta. En **Linux y macOS**, abre una terminal en la carpeta extraída y ejecuta `./LogAnalysis`. Si la extracción quitó el permiso de ejecución, restáuralo con `chmod u+x ./LogAnalysis ./rtk` y vuelve a arrancar.
 3. Si el navegador no se abre, copia la URL privada completa que muestra la consola, incluido el fragmento después de `#`. La consola también muestra la carpeta en la que se guardan los casos. Pulsa **Ctrl+C** para detener la aplicación.
+
+## Configurar la IA
+
+El modelo local recomendado es **Gemma 3 12B** (`gemma3:12b`). Su descarga en Ollama ocupa unos 8,2 GB. La memoria necesaria depende del contexto y de cómo se ejecute el modelo. [Ficha de Gemma 3 12B en Ollama](https://ollama.com/library/gemma3:12b).
+
+1. Instala y arranca [Ollama](https://ollama.com/download) en el equipo donde se ejecuta LogAnalysis. Descarga el modelo con `ollama pull gemma3:12b`.
+2. En LogAnalysis, abre **Configuración → Conexión de IA**. Para Ollama, usa `http://127.0.0.1:11434/v1/chat/completions`. Selecciona `gemma3:12b` en **Modelos detectados** y pulsa **Guardar conexión**. Si acabas de descargarlo, pulsa **Actualizar modelos locales**.
+3. Abre **Asistente IA** o **Explicar selección** y revisa el contenido antes de confirmar el primer envío.
+
+También puedes usar un proveedor local que publique un catálogo compatible, como LM Studio o llama.cpp. Introduce la URL de Chat Completions de ese servidor. Para una API externa, introduce la URL HTTPS completa y escribe el identificador exacto del modelo y la clave si se requiere.
 
 ## Ejecutar desde el código fuente
 

@@ -26,15 +26,15 @@
       </details>
       <div class="spacer"></div>
       <nav aria-label="Preferencias">
-        <button id="settings" title="Configurar vista" aria-label="Configurar vista">
-          <i data-icon="settings"></i><span>Configurar vista</span>
+        <button id="settings" title="Configuración" aria-label="Configuración">
+          <i data-icon="settings"></i><span>Configuración</span>
         </button>
         <button id="keys" title="Atajos de teclado" aria-label="Atajos de teclado">
           <i data-icon="keys"></i><span>Atajos de teclado</span>
         </button>
       </nav>
       <div id="storage"></div>
-      <div class="local"><i class="led"></i><span id="status">Servidor local</span><small>v0.3</small></div>
+      <div class="local"><i class="led"></i><span id="status">Servidor local</span><small>v0.5.0</small></div>
     </aside>
     <main>
       <header>
@@ -83,7 +83,7 @@
     </main>
     <section id="chat" aria-label="Asistente IA" hidden></section>
     <button id="shade" hidden aria-label="Cerrar panel lateral"></button>
-    <dialog id="modal"></dialog>
+    <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
     <div id="toast" role="status" hidden></div>
     <dialog id="busy" aria-labelledby="process">
       <div class="processing">

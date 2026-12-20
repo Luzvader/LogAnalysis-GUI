@@ -36,7 +36,7 @@ En **Paneles → Elegir gráficos** se pueden agrupar los resultados por hasta d
 
 ## Paneles laterales y atajos
 
-El menú izquierdo agrupa las funciones de investigación y del caso. Pulsa el título de un grupo para plegarlo. **Configurar vista** ajusta la densidad de filas y la gráfica del explorador en el navegador. También da acceso a las columnas y los gráficos del caso.
+El menú izquierdo agrupa las funciones de investigación y del caso. Pulsa el título de un grupo para plegarlo. En **Configuración** puedes cambiar el tema, la densidad de filas y la gráfica del Explorador. También puedes ajustar las columnas y los gráficos de la pestaña activa y guardar la [conexión de IA](../internal/assistant/README.md).
 
 | Tecla | Acción |
 |---|---|
