@@ -261,6 +261,10 @@ func TestWorkbookSource(t *testing.T) {
 	if err != nil || len(p.Rows) != 1 || p.Rows[0].Member != "Eventos" || p.Rows[0].Line != 3 || p.Rows[0].Raw != "192.0.2.7,deny" {
 		t.Fatalf("unexpected workbook page %+v, %v", p, err)
 	}
+	coverage, err := CountCoverage(t.Context(), db, Filter{Source: src.ID, Member: "Eventos"}, nil)
+	if err != nil || coverage.Total != 1 || coverage.Fields["src_ip"].NonEmpty != 1 || coverage.Fields["timestamp"].Absent != 1 {
+		t.Fatalf("workbook coverage: %+v, %v", coverage, err)
+	}
 }
 
 func TestSimultaneousSources(t *testing.T) {

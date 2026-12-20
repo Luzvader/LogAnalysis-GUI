@@ -85,6 +85,7 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		WithAuthor bool
 		Mark       cases.Mark
 		Query      cases.Query
+		Library    bool
 		AI         assistant.Request
 	}
 	if op != "add" && op != "import" && op != "export" {
@@ -125,6 +126,15 @@ func (a app) api(w http.ResponseWriter, r *http.Request, op string) (any, error)
 		return cases.Search(ctx, db, in.Query)
 	case "summary":
 		return cases.Summarize(ctx, db, in.Query)
+	case "coverage":
+		var groups []string
+		if in.Library {
+			groups = []string{"raw"}
+			for _, rule := range localrules.List() {
+				groups = append(groups, rule.Fields...)
+			}
+		}
+		return cases.CountCoverage(ctx, db, in.Query.Filter, groups)
 	case "run":
 		match, err := rules.Compile(in.Rule.Kind, in.Rule.Source)
 		if err != nil {
