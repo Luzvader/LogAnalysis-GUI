@@ -1,0 +1,54 @@
+[package]
+name = "loganalysis"
+version = "0.6.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+default-run = "LogAnalysis"
+
+[[bin]]
+name = "LogAnalysis"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+boreal = { version = "1.4", default-features = false }
+boreal-parser = "1.2"
+chrono = "0.4"
+csv = "1"
+data-encoding = "2"
+dirs = "6"
+flate2 = "1"
+hmac = "0.12"
+hyper-util = { version = "0.1", features = ["tokio"] }
+ipnet = "2"
+percent-encoding = "2"
+quick-xml = "0.43"
+rand = "0.9"
+rar-reader = "0.1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_urlencoded = "0.7"
+serde_yaml = "0.9"
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["deflate", "bzip2", "ppmd"] }
+sha2 = "0.10"
+snap = "1"
+subtle = "2"
+tar = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["io-util"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+strip = true
+
+[build-dependencies]
+wasm-bindgen-cli-support = "=0.2.130"

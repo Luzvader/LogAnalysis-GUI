@@ -1,0 +1,24 @@
+[package]
+name = "loganalysis-client"
+version = "0.6.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "0.3"
+serde_json = { version = "1", features = ["preserve_order"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AbortSignal", "Blob", "Document", "Element", "Event", "EventTarget", "File",
+    "Headers", "History", "HtmlElement", "HtmlFormElement", "HtmlInputElement",
+    "HtmlSelectElement", "Location", "Node", "NodeList", "RequestInit", "Response",
+    "Storage", "Url", "UrlSearchParams", "Window",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true

@@ -1,13 +1,13 @@
 # Lectura de exportaciones de firewall
 
-`firewall.Parse` procesa un flujo y entrega cada evento en cuanto está disponible. Conserva el texto decodificado en `Raw`, la línea física inicial en `Line` (desde 1), la marca estimada en `Vendor` y los campos en `Fields`. La identificación es heurística. Si faltan indicios se utiliza `Generic`. Antes de fundamentar una conclusión en un campo normalizado, contrástalo con el registro y con el archivo original del caso.
+En Rust, [`firewall::read`](../../src/firewall/archive.rs) recibe la ruta de la copia local, el nombre original y una función que procesa cada miembro y [evento](../../src/firewall.rs). Para un archivo de texto sin contenedor, el nombre de miembro queda vacío. Los campos `raw`, `line`, `vendor` y `fields` conservan el texto decodificado, la primera línea física (desde 1), la marca estimada y los campos del registro. La API los expone como `Raw`, `Line`, `Vendor` y `Fields`. La identificación es heurística. Si faltan indicios se utiliza `Generic`. Antes de fundamentar una conclusión en un campo normalizado, contrástalo con el registro y con el archivo original del caso.
 
 ## Variantes verificadas con datos sintéticos
 
 | Familia | Entradas interpretadas | Alcance |
 |---|---|---|
 | Fortinet | [FortiOS](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/313871/source-and-destination-uuid-logging) de texto y [CEF](https://docs.fortinet.com/document/fortigate/7.4.6/fortios-log-message-reference/949981/traffic-log-support-for-cef) | Claves entrecomilladas, direcciones, política, protocolo, hora, zona y bytes. |
-| Palo Alto | [PAN-OS](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/traffic-log-fields) con cabecera o por posición, [XML](https://docs.paloaltonetworks.com/ngfw/api/pan-os-xml-api-request-types-and-actions/retrieve-logs) y LEEF | Prefijos estándar de TRAFFIC, [THREAT](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/threat-log-fields), URL, SYSTEM, CONFIG, AUTH, USERID, HIPMATCH, GLOBALPROTECT y DECRYPTION. Las posiciones adicionales quedan numeradas. |
+| Palo Alto | [PAN-OS](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions) con cabecera o por posición, [XML](https://docs.paloaltonetworks.com/ngfw/api/pan-os-xml-api-request-types-and-actions/retrieve-logs) y LEEF | Mapa por tipo para los CSV posicionales estándar. Las extensiones desconocidas quedan numeradas. |
 | Check Point | [Log Exporter](https://sc1.checkpoint.com/documents/Log_Exporter/EN/CP_Log_Exporter_AdminGuide.pdf), [syslog estructurado](https://community.checkpoint.com/t5/Firewall-Security-Management/Log-exporter-send-logs-in-UTC-time-zone-to-syslog-server/m-p/63222), LEEF y CSV con punto y coma | Atributos con dos puntos y comillas, `s_port` de origen y `service` de destino cuando es numérico. |
 | WatchGuard | [Firebox Traffic Monitor](https://www.watchguard.com/help/docs/help-center/EN-US/Content/en-US/Fireware/logging/read_log-msg.html) y CSV con disposición e interfaces | Patrones de permiso y denegación con puertos o ICMP, servicio, política y sufijo de atributos. |
 | SonicWall | [SonicOS syslog](https://www.sonicwall.com/support/technical-documentation/docs/sonicos8-log-events/Content/SyslogEvents/examples-standard-syslog.htm) | Se separan IP, puerto e interfaz. Incluye IPv6 entre corchetes o con sufijo de interfaz X. |
@@ -23,20 +23,45 @@
 - CSV con coma, tabulador, punto y coma o barra vertical. La primera fila determina la cabecera por nombres conocidos o etiquetas textuales. Se admiten campos entrecomillados y multilínea con cabecera. Los campos sobrantes o sin etiqueta usan `field_N`, desde 1. Para filas sin cabecera de tres o más valores sin signo igual, se intenta la numeración sin asignar significados.
 - Texto con pares `clave=valor`, syslog, CEF con cabecera de siete segmentos y [LEEF 1 y 2](https://www.ibm.com/docs/SS42VS_DSM/pdf/b_Leef_format_guide.pdf) con delimitador literal o hexadecimal. El contenido original de CEF se conserva aunque se interpreten escapes.
 - JSON por líneas, objetos multilínea, matrices de objetos y respuestas con una matriz de objetos en `logs`, `records` o `events` en la raíz. Cada elemento es un evento. Los metadatos de la respuesta quedan en el archivo original. Las rutas anidadas usan puntos e índices, por ejemplo `source.ip` y `tags[0]`.
-- XML con eventos `entry`, `row`, `event`, `record`, `logentry` o `logrecord`. Extrae atributos y texto de elementos por nombre local. Conserva el marcado de cada evento. Una estructura XML diferente produce un error si no se reconocen eventos.
+- XML con eventos `entry`, `row`, `event`, `record`, `logentry` o `logrecord`. Extrae atributos y texto de elementos por nombre local. Conserva el marcado de cada evento. Se rechazan las declaraciones DTD y los documentos sin eventos reconocibles.
+
+## CSV de PAN-OS sin cabecera
+
+Se sigue el orden de la sección *Format* de cada referencia del fabricante. Las posiciones empiezan en 1. La cuarta columna determina el tipo. Los huecos reservados conservan su valor en `future_use` o `future_use_N`. Las columnas posteriores al esquema se guardan en `field_N`. Con cabecera se respetan los nombres del archivo.
+
+| Tipo y referencia oficial | Posiciones | Posición de `high_res_timestamp` |
+|---|---:|---:|
+| [TRAFFIC](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/traffic-log-fields) | 131 | 103 |
+| [THREAT](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/threat-log-fields) | 123 | 108 |
+| [URL, URLFILTERING](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/url-filtering-log-fields) | 125 | 110 |
+| [SYSTEM](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/system-log-fields) | 26 | 26 |
+| [CONFIG](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/config-log-fields) | 28 | 28 |
+| [AUTH, AUTHENTICATION](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/authentication-log-fields) | 47 | 34 |
+| [USERID](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/user-id-log-fields) | 37 | 34 |
+| [HIPMATCH](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/hip-match-log-fields) | 32 | 31 |
+| [GLOBALPROTECT](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/globalprotect-log-fields) | 50 | 37 |
+| [DECRYPTION](https://docs.paloaltonetworks.com/ngfw/administration/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/decryption-log-fields) | 107 | 73 |
+
+En THREAT, la posición 108 contiene la hora de recepción de alta resolución. En TRAFFIC, la misma posición contiene `technology_of_app`. Se mantiene la hora de generación si existe y se aprovecha el huso explícito de recepción cuando falta en la generación. El detalle conserva Raw. Las consultas sobre índices anteriores resuelven los nombres por evento sin modificar la fuente. Se pueden seguir usando filtros guardados `field_N`.
+
+El mapa supone el orden estándar documentado. En plantillas personalizadas, variantes antiguas con columnas intermedias distintas o CSV con advertencias de comillas, contrasta los campos con el original y con la configuración del exportador.
 
 ## Convenciones y límites
 
 - Desde 0.3 se añaden campos para las [reglas de red](../../docs/DETECCIONES.md). Se reconocen nombres DNS como `qname`, `dns.question.name` o `dns_query` en `query`. Una dirección IP o un nombre de equipo no se interpretan como consulta DNS. Se mantiene el punto final de los nombres completos.
 - Para HTTP, `user_agent` admite `c-useragent`, `http.user_agent`, `user_agent.original` y `agent` en Fortinet. `method` admite `cs-method` y `httpmethod`. `url` admite `c-uri`, `url.full` y `url_filename`. Este último también puede contener un nombre de archivo. Contrasta el tipo de evento y el texto original.
 - Se conservan las claves nativas. Las repetidas llevan sufijo numérico. Cuando hay información suficiente se añaden `timestamp`, `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, `action`, `rule` y `bytes`. Las acciones conservan la terminología del fabricante. Para derivar `bytes` se requiere el total explícito o ambos contadores sin desbordamiento.
+- `bytes_sent` y `bytes_received` se leen por separado, entre otros de `sent_bytes` y `recv_bytes` en Sophos y `sentbyte` y `rcvdbyte` en Fortinet. Un sentido ausente queda sin medir. El panel de tráfico puede calcular estos alias a partir de las columnas nativas de índices anteriores.
+- En las conexiones ASA TCP y UDP reconocidas se recupera `sessionid`. En aperturas con traducciones entre paréntesis se conservan `nat_src_ip`, `nat_src_port`, `nat_dst_ip` y `nat_dst_port` en el mismo orden que los extremos normalizados. La duración del cierre se expresa en segundos. Su campo `bytes` es un total sin desglose y el orden de extremos en el cierre puede diferir del de la apertura.
 - Las fechas Unix de 10, 13, 16 o 19 cifras se convierten a UTC. Se incorpora el desplazamiento horario explícito a fechas y horas compatibles. En ausencia de zona o año se conserva el texto, sin suponer la ubicación del dispositivo. Si cambia un `timestamp` nativo, el valor anterior queda en `timestamp_original`.
 - El lector admite UTF-8 y UTF-16 LE o BE con BOM. El texto raw excluye el BOM y el final de línea exterior. Se omiten las líneas vacías, cabeceras y metadatos W3C. El archivo de origen es la referencia para comparar bytes.
 - Límite de 16 MiB por registro, 4096 campos nativos y 64 niveles de JSON o XML. El índice del caso aplica además sus límites sobre las columnas combinadas. Los errores de lectura, de estructura reconocida o del consumidor interrumpen la importación.
 - Un mensaje desconocido de Cisco, un texto sin atributos, una plantilla syslog personalizada o una versión que altere la disposición de columnas puede quedarse solo con el raw, campos parciales o posiciones numeradas. En CSV sin cabecera, una primera fila íntegramente textual puede confundirse con etiquetas. El detector de tipo se aplica por archivo. Conviene separar formatos distintos antes de importarlos.
-- No se han certificado versiones de firmware con volcados de equipos. Las bases binarias propietarias, las capturas PCAP y los formatos de configuración de los equipos quedan fuera de este lector. Para esas fuentes hace falta una exportación de eventos legible. La descompresión la gestiona el importador de casos.
+- No se han certificado versiones de firmware con volcados de equipos. Las bases binarias propietarias, las capturas PCAP y los formatos de configuración de los equipos quedan fuera de este lector. Para esas fuentes hace falta una exportación de eventos legible. Consulta los [límites de contenedores](../../docs/LIMITES.md#contenedores-de-registros) para ZIP, GZip, 7z, RAR y XLSX.
 
 ## Comprobación con muestras públicas de laboratorio
+
+Esta tabla conserva las fuentes, los recuentos y las huellas SHA-256 del [ensayo histórico con 17 muestras de Elastic](../../docs/VERIFICACION.md#exportaciones-de-laboratorio). Las [pruebas actuales de Rust](../../src/firewall/tests.rs) utilizan muestras sintéticas del repositorio. Para comparar versiones, registra por separado los recuentos obtenidos con los originales verificados.
 
 Se descargaron 17 archivos de texto (649 663 bytes) de [elastic/integrations, revisión 2719e5ef330b](https://github.com/elastic/integrations/tree/2719e5ef330bf608eab5e2aaac878b8448051a35). Se comprobó el [aviso de licencia del repositorio](https://github.com/elastic/integrations/blob/2719e5ef330bf608eab5e2aaac878b8448051a35/LICENSE.txt), que establece [Elastic License 2.0](https://github.com/elastic/integrations/blob/2719e5ef330bf608eab5e2aaac878b8448051a35/licenses/Elastic-2.0.txt) por defecto. No se encontraron avisos alternativos al inicio de estas muestras ni archivos de licencia en sus subárboles. Los originales se usaron fuera del proyecto y no se distribuyen aquí.
 
@@ -73,4 +98,4 @@ La primera pasada identificó 1427 fabricantes, 1008 pares de IP y 1058 acciones
 
 ## Comprobación reproducible
 
-Desde la raíz del proyecto, ejecuta `go test ./internal/firewall -count=1 -cover` y `go vet ./internal/firewall`. Para medir únicamente el lector, usa `go test ./internal/firewall -run '^$' -bench Parse -benchmem`. El banco de pruebas recorre bloques de 2000 eventos sintéticos y comprueba su recuento. El rendimiento medido excluye el almacenamiento, las reglas y la interfaz.
+Desde la raíz del proyecto, con las herramientas de [instalación](../../docs/INSTALACION.md), ejecuta `cargo test --locked --lib firewall::tests` y `cargo clippy --locked --lib --tests`. Las [pruebas](../../src/firewall/tests.rs) cubren la [matriz sintética](../../src/firewall/formats.json), los esquemas PAN-OS, las líneas originales, las codificaciones, la cancelación, los archivos truncados y las hojas XLSX. Para repetir solo el ensayo de ZIP, 7z, RAR4 y RAR5 usa `cargo test --locked --lib firewall::tests::archive_members_and_truncation`.

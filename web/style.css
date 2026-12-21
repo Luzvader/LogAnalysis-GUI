@@ -441,7 +441,13 @@ header {
 .search .primary:hover {
   background: var(--accent-bg);
 }
-.query-tools > button {
+.query-tools {
+  flex-wrap: wrap;
+}
+.query-tools .search {
+  flex-basis: 230px;
+}
+.filter-controls > button {
   min-height: 38px;
 }
 .filters,
@@ -494,6 +500,9 @@ header {
   align-items: end;
   position: relative;
   background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 19px);
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
 }
 .bars button {
   padding: 0;
@@ -504,8 +513,10 @@ header {
   background: none;
   display: flex;
   align-items: end;
+  cursor: crosshair;
 }
-.bars button:hover {
+.bars button:hover,
+.bars button.in-range {
   background: var(--accent-bg);
 }
 .bars button i {
@@ -515,7 +526,8 @@ header {
 .bars button:hover i {
   background: var(--primary-hover);
 }
-.bars button.peak i {
+.bars button.peak i,
+.bars button.in-range i {
   background: var(--accent);
 }
 .axis {
@@ -531,7 +543,7 @@ header {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 280px;
+  min-height: max(380px, 55dvh);
 }
 .event-tools {
   flex: none;
@@ -547,6 +559,7 @@ header {
 .scroll {
   overflow: auto;
   flex: 1;
+  min-height: 0;
 }
 table {
   width: 100%;
@@ -615,14 +628,18 @@ td.raw {
   background: var(--red-bg);
   color: var(--red);
 }
-.foot {
-  padding: 7px 14px;
-  border-top: 1px solid var(--line);
+.event-pages {
+  padding: 8px 12px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
   color: var(--muted);
   font-size: 12px;
 }
-.foot button {
-  padding: 5px 8px;
+.event-pages button {
+  min-width: 38px;
+  min-height: 36px;
 }
 .grid {
   display: grid;
@@ -945,23 +962,21 @@ body:not(.menu-open) #rail details + details {
   color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
-.connection {
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-}
 #chat summary {
   cursor: pointer;
   color: var(--text);
   font-size: 13px;
 }
-.connection > div {
-  margin-top: 13px;
-  gap: 11px;
+#chatStatus:not(:empty),
+#chatError:not(:empty) {
+  padding: 6px 16px 10px;
+  font-size: 13px;
 }
-.connection input {
-  font-family: var(--mono);
-  font-size: 12px;
+#chatConfig {
+  font-size: 13px;
+}
+#chatConfig:empty {
+  display: none;
 }
 #answers {
   flex: 1;
@@ -987,11 +1002,8 @@ body:not(.menu-open) #rail details + details {
 .chat-info {
   margin: auto 0;
 }
-.chat-info p {
-  margin: 8px 0 14px;
-  font-size: 13px;
-}
 #example {
+  margin-top: 10px;
   color: var(--text);
   white-space: normal;
   text-align: left;
@@ -1246,4 +1258,60 @@ kbd {
 }
 #classFilter {
   max-width: 235px;
+}
+
+.traffic-panel > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.traffic-panel[open] > summary,
+.traffic-results {
+  margin-bottom: 10px;
+}
+[data-traffic-status] {
+  white-space: pre-line;
+}
+.traffic-results {
+  margin-top: 6px;
+  max-height: 340px;
+  overflow: auto;
+}
+.traffic-results :is(td, th):nth-child(n + 3) {
+  text-align: right;
+}
+
+#caseName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#importStatus {
+  padding: 6px 16px;
+  overflow-wrap: anywhere;
+  background: var(--accent-bg);
+}
+.batch {
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.origin {
+  max-width: 15ch;
+}
+.copyRef.quiet {
+  padding: 0 3px;
+  min-height: 0;
+  vertical-align: middle;
+}
+.event-tools {
+  flex-wrap: wrap;
+}
+#workspace.records-only > :not(.events, .title, .event-pages) {
+  display: none;
+}
+#workspace.records-only {
+  gap: 6px;
+  padding: 8px;
+}
+#workspace.records-only .events {
+  flex: 1;
 }

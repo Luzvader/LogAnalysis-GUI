@@ -1,0 +1,111 @@
+// Run with the same Playwright Core and local browser as ui.cjs.
+const { chromium } = require('playwright-core')
+const { spawn } = require('node:child_process')
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os')
+const { once } = require('node:events')
+const assert = require('node:assert/strict')
+
+async function run() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'LogAnalysis-queries-'))
+  const proc = spawn(process.argv[2], ['-listen', '127.0.0.1:0', '-no-browser', '-data', dir], {
+    env: { ...process.env, LOGANALYSIS_TOKEN: '', LOGANALYSIS_AI_ENDPOINT: '', LOGANALYSIS_AI_MODEL: '', LOGANALYSIS_AI_KEY: '' },
+    windowsHide: true,
+  })
+  let browser
+  try {
+    const [first] = await once(proc.stdout, 'data')
+    const url = first.toString().match(/http:\/\/[^\s]+/)[0]
+    browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true })
+    const p = await browser.newPage()
+    p.setDefaultTimeout(7500)
+    const errors = []
+    p.on('pageerror', err => errors.push(err.message))
+    await p.route('**/api/ai-models*', route => route.fulfill({ json: [] }))
+    const click = selector => p.click(selector)
+    const hits = async n => {
+      await p.waitForSelector('#hits:has-text("' + n + ' evento")')
+      await p.waitForFunction(count => document.querySelectorAll('tr[data-row]').length === count, n)
+    }
+    await p.goto(url)
+    await click('#create')
+    await p.fill('#name', 'Prueba de consulta')
+    await click('#new button')
+    await p.waitForSelector('#drop')
+    const base = { vendor: 'Palo Alto', type: 'TRAFFIC', subtype: 'end', src_ip: '192.0.2.1', src_port: '44321', dst_ip: '192.0.2.2', dst_port: '445', protocol: 'tcp', sessionid: '1001' }
+    const logs = [
+      { ...base, timestamp: '2026-11-19T02:07:18Z', start: '2026-11-19T01:58:12Z', action: 'drop', bytes: '200', natsrc: '192.0.2.3', natsport: '55555' },
+      { ...base, timestamp: '2026-11-19T02:07:19Z', start: '2026-11-19T02:00:00Z', action: 'deny', bytes: '100', src_ip: '192.0.2.3', src_port: '55555' },
+      { ...base, timestamp: '2026-11-19T02:08:26Z', start: '2026-11-19T02:01:00Z', action: 'allow', bytes: '90' },
+    ]
+    await p.setInputFiles('#input', { name: 'sintetico.jsonl', mimeType: 'text/plain', buffer: Buffer.from(logs.map(x => JSON.stringify(x)).join('\n')) })
+    await click('#confirmFiles')
+    await hits(3)
+    await click('#closeBatch')
+    await click('#filter')
+    await p.selectOption('#field', 'action')
+    await p.fill('#value', 'deny')
+    await click('#filterApply')
+    await hits(1)
+    await click('#filter')
+    await p.selectOption('#blockSet', 'Palo Alto')
+    await click('#filterApply')
+    await hits(2)
+    assert.match(await p.innerText('.filters'), /deny, drop/)
+    await click('#filter')
+    await p.selectOption('#field', 'bytes')
+    await p.selectOption('#fieldOp', 'between')
+    await p.fill('#value', '150')
+    await p.fill('#valueMax', '100')
+    await click('#filterApply')
+    await p.waitForSelector('dialog .error:has-text("máximo")')
+    await p.fill('#valueMax', '200')
+    await click('#filterApply')
+    await hits(1)
+    await click('#filter')
+    await p.selectOption('#field', 'bytes')
+    await p.selectOption('#fieldOp', 'in')
+    await p.fill('#value', '100, 200')
+    await click('#filterApply')
+    await hits(2)
+    await click('#filterTime')
+    await p.selectOption('#timeField', 'start')
+    await p.fill('#timeZone', '+01:00')
+    await p.selectOption('#timeEnd', 'exclusive')
+    await p.fill('#from', '2026-11-19T02:58:13')
+    await p.fill('#to', '2026-11-19T03:00:00')
+    await click('summary:has-text("Corregir el reloj")')
+    await click('#addClock')
+    await p.fill('#clockOffsets input[type=number]', '1')
+    await p.locator('#clockOffsets input[type=datetime-local]').nth(1).fill('2026-11-19T02:00:00')
+    await click('#filterApply')
+    await hits(1)
+    assert.match(await p.innerText('.filters'), /fin excluido/)
+    assert.match(await p.innerText('#timeline small'), /UTC\+01:00/)
+    await p.selectOption('#recordOrder', 'chronological')
+    await hits(1)
+    await p.waitForSelector('#saved:text-is("Guardado")')
+    await p.reload()
+    await hits(1)
+    await click('#timeline .peak')
+    await hits(1)
+    assert.match(await p.innerText('.filters'), /fin excluido/)
+    await click('[data-row="0"] td:nth-child(2)')
+    await p.waitForSelector('dialog small:has-text("02:58:13")')
+    await click('summary:has-text("Correlacionar este evento")')
+    await p.selectOption('#corrTime', '')
+    await click('#correlate')
+    await hits(2)
+    assert.match(await p.innerText('#hits'), /Candidatos/)
+    const [zip] = await Promise.all([p.waitForEvent('download'), click('#exportSelection')])
+    assert.match(zip.suggestedFilename(), /seleccion-.*\.zip$/)
+    assert.equal(await zip.failure(), null)
+    assert.deepEqual(errors, [])
+    console.log('UI OK · exacto, bloqueos, intervalos, listas, CET, tramo, límites, cronología, guardado, correlación NAT, descarga ZIP')
+  } finally {
+    await browser?.close()
+    proc.kill()
+    if (proc.exitCode === null && !proc.signalCode) await once(proc, 'exit')
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1 })

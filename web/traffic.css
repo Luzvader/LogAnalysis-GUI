@@ -1,0 +1,31 @@
+.traffic-panel .actions {
+  align-items: end;
+}
+.traffic-panel :is(label, select) {
+  max-width: 100%;
+  min-width: 0;
+}
+.traffic-panel meter {
+  width: 5em;
+  margin-right: 0.6em;
+  vertical-align: middle;
+}
+[data-traffic-audit] details {
+  max-height: 14rem;
+  overflow: auto;
+}
+[data-traffic-audit] label {
+  max-width: 32rem;
+}
+[data-traffic-status],
+[data-traffic-audit] p {
+  margin: 0.3em 0;
+}
+[data-traffic-audit] summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+[data-phase-coverage] {
+  margin-top: 0.3em;
+  font-size: 0.9em;
+}
