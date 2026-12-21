@@ -776,6 +776,8 @@ async function run() {
     ])
     await p.selectOption('#recordOrder', 'chronological')
     await wait('#hits:text-is("2 eventos")')
+    // The summary and the rows arrive independently.
+    await wait('#range:text-is("1 – 2")')
     assert.equal(await p.locator('.events tbody tr').count(), 2)
     await wait('#saved:text-is("Guardado")')
     await p.reload()
@@ -863,7 +865,7 @@ async function run() {
 }
 run()
   .catch((e) => {
-    console.error(e.message)
+    console.error(e.stack || e.message)
     process.exitCode = 1
   })
   .finally(async () => {

@@ -77,6 +77,8 @@ cargo run --locked --release --bin package
 
 Comprueba el ZIP en `dist/rust/` con su archivo de suma, extráelo fuera del árbol y ejecuta los recorridos con el binario extraído. Revisa los permisos en Linux y macOS. El paquete contiene LogAnalysis, RTK, las licencias, README, instalación y los archivos regulares de `CTFs/`. Revisa esa carpeta antes de empaquetar. Los recursos web y las reglas van en el ejecutable. Excluye bases de datos, originales de usuarios, claves, compiladores, dependencias de Node y ejecutables de otras versiones.
 
+Ejecuta `node tests/portable.cjs RUTA_EXTRAIDA` sobre el ZIP extraído. [La prueba](../../tests/portable.cjs) recorre las referencias Markdown y HTML del README, la instalación y el catálogo CTF. Los enlaces locales se resuelven dentro de la extracción. Los destinos externos del propio proyecto deben apuntar a la etiqueta de Cargo y existir en la revisión probada. Actualiza también las URL de imágenes al cambiar de versión.
+
 Para exigir que el asistente utilice el RTK de la distribución durante la vista previa, ejecuta el recorrido general con `TEST_RTK=1`. Usa un navegador configurado como en el apartado anterior. El proveedor de IA sigue siendo local y simulado.
 
 ```powershell

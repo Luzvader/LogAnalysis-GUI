@@ -6,6 +6,8 @@ Al corregir un fallo registra la señal observable, el ejemplo sintético mínim
 
 ## Arranque y navegación
 
+El resumen y la página de resultados se solicitan por separado. Tras cambiar el orden, espera tanto el total de `#hits` como el intervalo final de `#range` antes de contar las filas. El [recorrido general](../../tests/ui.cjs) verifica dos registros ordenados aunque el resumen llegue primero.
+
 | Señal | Cómo reproducir y qué revisar | Protección |
 | --- | --- | --- |
 | El HTML llega, pero la aplicación no se inicia | Arranca el ejecutable fuera del árbol de fuentes. Comprueba que [boot.js](../../web/boot.js) inicializa el módulo correcto antes de cargar `/ui.js`. El servidor debe servir el WASM integrado como `application/wasm` | [Recorrido general](../../tests/ui.cjs) desde un ZIP extraído |

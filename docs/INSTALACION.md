@@ -2,17 +2,17 @@
 
 **LogAnalysis v0.6.0** se distribuye para Windows x64. El ZIP incluye esta guía, el README y el catálogo de retos. Las demás guías y el código están en la [documentación completa de esta versión](https://github.com/Luzvader/LogAnalysis-GUI/tree/v0.6.0#documentación).
 
-[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Configurar la IA](#configurar-la-ia) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](CASOS.md)
+[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Configurar la IA](#configurar-la-ia) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/CASOS.md)
 
 ## Requisitos
 
-- **Paquete portable.** Usa un navegador actualizado con WebAssembly. El ZIP incluye la aplicación, la interfaz y RTK. Ambos ejecutables requieren las bibliotecas de Visual C++ x64. Si Windows indica que falta `VCRUNTIME140.dll`, instala o repara [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170). La IA es opcional y requiere un proveedor compatible. Consulta la [guía del asistente](../internal/assistant/README.md).
-- **Código fuente.** Usa Rust estable con Cargo y rustup, el destino `wasm32-unknown-unknown` y un compilador C para SQLite y las dependencias nativas. La primera compilación necesita conexión. Los archivos [Cargo.lock](../Cargo.lock) y [client/Cargo.lock](../client/Cargo.lock) fijan las dependencias.
-- **Disco y memoria.** Usa una carpeta con permisos de escritura y deja espacio para los originales, el índice, los archivos temporales y las copias que exportes. El consumo depende del volumen y los formatos de los registros. Consulta los [límites por caso](LIMITES.md) y las [mediciones con Rust](development/performance.md).
+- **Paquete portable.** Usa un navegador actualizado con WebAssembly. El ZIP incluye la aplicación, la interfaz y RTK. Ambos ejecutables requieren las bibliotecas de Visual C++ x64. Si Windows indica que falta `VCRUNTIME140.dll`, instala o repara [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170). La IA es opcional y requiere un proveedor compatible. Consulta la [guía del asistente](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/internal/assistant/README.md).
+- **Código fuente.** Usa Rust estable con Cargo y rustup, el destino `wasm32-unknown-unknown` y un compilador C para SQLite y las dependencias nativas. La primera compilación necesita conexión. Los archivos [Cargo.lock](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/Cargo.lock) y [client/Cargo.lock](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/client/Cargo.lock) fijan las dependencias.
+- **Disco y memoria.** Usa una carpeta con permisos de escritura y deja espacio para los originales, el índice, los archivos temporales y las copias que exportes. El consumo depende del volumen y los formatos de los registros. Consulta los [límites por caso](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/LIMITES.md) y las [mediciones con Rust](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/performance.md).
 
 ### Sistemas y arquitecturas
 
-El [flujo de CI](../.github/workflows/ci.yml) comprueba el código en Windows, Linux y macOS. El único ZIP de la publicación v0.6.0 es el de Windows x64. El empaquetador conserva los demás destinos para compilación local en el sistema correspondiente. Consulta las [pruebas](development/testing.md).
+El [flujo de CI](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/.github/workflows/ci.yml) comprueba el código en Windows, Linux y macOS. El único ZIP de la publicación v0.6.0 es el de Windows x64. El empaquetador conserva los demás destinos para compilación local en el sistema correspondiente. Consulta las [pruebas](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/testing.md).
 
 | Sistema | Arquitectura | Nombre al generar el paquete localmente |
 | --- | --- | --- |
@@ -71,9 +71,9 @@ rustup target add wasm32-unknown-unknown
 cargo run --release --locked
 ```
 
-Si ya tienes el código, sitúate en la carpeta con [Cargo.toml](../Cargo.toml) y empieza en `rustc -V`. El proceso compila la interfaz, el servidor y sus recursos. Node solo se utiliza en las pruebas. Si el puerto 8787 está ocupado, usa `cargo run --release --locked -- -listen 127.0.0.1:8788`.
+Si ya tienes el código, sitúate en la carpeta con [Cargo.toml](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/Cargo.toml) y empieza en `rustc -V`. El proceso compila la interfaz, el servidor y sus recursos. Node solo se utiliza en las pruebas. Si el puerto 8787 está ocupado, usa `cargo run --release --locked -- -listen 127.0.0.1:8788`.
 
-Por defecto se usa `LogAnalysis/cases` dentro de la carpeta de configuración del usuario. En Windows es `%APPDATA%`, en Linux `$XDG_CONFIG_HOME` o `~/.config`, y en macOS `~/Library/Application Support`. Al evaluar la migración emplea `-data` con otra carpeta y una copia de los casos. Un índice antiguo puede actualizarse al abrirlo. Consulta [almacenamiento y recuperación](development/storage.md).
+Por defecto se usa `LogAnalysis/cases` dentro de la carpeta de configuración del usuario. En Windows es `%APPDATA%`, en Linux `$XDG_CONFIG_HOME` o `~/.config`, y en macOS `~/Library/Application Support`. Al evaluar la migración emplea `-data` con otra carpeta y una copia de los casos. Un índice antiguo puede actualizarse al abrirlo. Consulta [almacenamiento y recuperación](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/storage.md).
 
 ## Generar un ZIP portable
 
