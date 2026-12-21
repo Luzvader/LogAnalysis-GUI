@@ -5,52 +5,12 @@ const work = $('#workspace'),
   modal = $('#modal'),
   processing = $('#busy'),
   savedViews = new WeakMap()
-const icons = {
-  menu: 'M3 5h18v14H3zM10 5v14',
-  saved: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
-  keys: 'M2 5h20v14H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
-  settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
-  folder: 'M3 19V5h6l2 3h10v11z',
-  down: 'm6 9 6 6 6-6',
-  plus: 'M12 5v14M5 12h14',
-  edit: 'M4 20h4L20 8l-4-4L4 16v4m9-13 4 4',
-  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
-  share: 'M12 15V3m-5 5 5-5 5 5M4 13v7h16v-7',
-  board: 'M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z',
-  shield: 'M12 2 3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6',
-  bot: 'M3 5h18v12H9l-6 4zM8 10v2m4-4v6m4-4v2',
-  file: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h6',
-  database: 'M3 6c0-5 18-5 18 0S3 11 3 6v12c0 5 18 5 18 0V6M3 12c0 5 18 5 18 0',
-  columns: 'M3 4h18v16H3zM9 4v16m6-16v16',
-  close: 'M6 6l12 12M18 6 6 18',
-  filter: 'M3 5h18l-7 8v5l-4 2v-7z',
-  back: 'm14 6-6 6 6 6',
-  next: 'm10 6 6 6-6 6',
-  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
-  download: 'M4 14v6h16v-6M12 3v12m-5-5 5 5 5-5',
-  chart: 'M4 19V9m5 10V4m5 15v-6m5 6V7',
-  raw: 'm7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18',
-}
-function icon(name) {
-  return `<svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="${icons[name]}"/></svg>`
-}
+const icon = client.icon
 $$('[data-icon]').forEach((i) => (i.outerHTML = icon(i.dataset.icon)))
-const esc = (v) =>
-  String(v ?? '').replace(
-    /[&<>"']/g,
-    (k) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[k],
-  )
+const esc = v => client.escape(String(v ?? ''))
 const num = (v) => Number(v).toLocaleString('es-ES')
-const bytes = (n) =>
-  n < 1024
-    ? n + ' B'
-    : n < 1048576
-      ? (n / 1024).toFixed(1) + ' KiB'
-      : n < 1073741824
-        ? (n / 1048576).toFixed(1) + ' MiB'
-        : (n / 1073741824).toFixed(2) + ' GiB'
-let key = location.hash.slice(1) || sessionStorage.getItem('access') || ''
-history.replaceState(null, '', location.pathname + location.search)
+const bytes = client.file_size
+let key = client.access()
 let catalog = {},
   c,
   v,
@@ -62,36 +22,20 @@ let catalog = {},
   saveTimer,
   saveFailed = false,
   opening = 0,
+  switching = false,
+  importing = false,
   markRevision = 0,
   historyAI = [],
+  chatRequest,
   aiCredential,
   lastSelection,
   library,
   lastSave = Promise.resolve()
 const pendingMarks = new Map()
-const routes = {
-  search: ['Explorador', 'search'],
-  board: ['Paneles', 'board'],
-  rules: ['Detecciones', 'shield'],
-  saved: ['Relevantes', 'saved'],
-  sources: ['Fuentes', 'database'],
-  notes: ['Notas', 'file'],
-}
-const defaults = [
-  'timestamp',
-  'vendor',
-  'action',
-  'src_ip',
-  'src_port',
-  'dst_ip',
-  'dst_port',
-  'protocol',
-  'rule',
-]
+
 const options = (items, chosen) =>
   items.map((x) => `<option ${x === chosen ? 'selected' : ''}>${esc(x)}</option>`).join('')
-const selected = () =>
-  c.Fields.filter((x) => defaults.includes(x)).sort((a, b) => defaults.indexOf(a) - defaults.indexOf(b))
+const selected = () => client.default_fields(c.Fields, false)
 function toast(msg) {
   const el = $('#toast')
   el.hidden = false
@@ -108,15 +52,8 @@ window.addEventListener('unhandledrejection', (ev) => {
   ev.preventDefault()
   error(ev.reason)
 })
-async function api(op, obj = {}, signal, id = c?.ID) {
-  const res = await fetch('/api/' + op + '?id=' + encodeURIComponent(id || ''), {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + key },
-    body: JSON.stringify(obj),
-    signal,
-  })
-  if (!res.ok) throw Error((await res.text()).trim())
-  return res.json()
+function api(op, obj = {}, signal, id = c?.ID) {
+  return client.request(op, id || '', key, obj, signal)
 }
 function dialog(title, html, style = '') {
   modal.className = style
@@ -234,18 +171,15 @@ function sidebar() {
   $('#export').hidden = $('#upload').hidden = $('#toggleChat').hidden = !c
   $('#toggleChat').disabled = !c?.Total
   const active = screen === 'search' && v?.Filter.Marked ? 'saved' : screen
+  document.title = c ? c.Name + ' · LogAnalysis · ' + c.ID : 'LogAnalysis'
+  $('#cases').title = c?.Name || 'Seleccionar caso'
   $('#bread').textContent = c?.Name || 'Inicio'
+  $('#upload').disabled = switching || importing
   $('#caseName').textContent = c?.Name || 'Seleccionar caso'
   $('#cases').setAttribute('aria-label', c ? 'Casos · ' + c.Name : 'Seleccionar caso')
-  const nav = (keys) =>
-    keys
-      .map(
-        (k) =>
-          `<button data-route="${k}" class="${active === k && c ? 'active' : ''}" title="${routes[k][0]}" aria-label="${routes[k][0]}">${icon(routes[k][1])}<span>${routes[k][0]}</span>${k === 'sources' && c ? '<small>' + c.Sources.length + '</small>' : k === 'saved' && c ? '<small id="markedCount">' + num(c.MarkCount) + '</small>' : ''}</button>`,
-      )
-      .join('')
-  $('#nav').innerHTML = nav(['search', 'saved', 'board', 'rules'])
-  $('#tools').innerHTML = nav(['sources', 'notes'])
+  const nav = tools => client.navigation(c ? active : '', c?.Sources.length || 0, num(c?.MarkCount || 0), tools)
+  $('#nav').innerHTML = nav(false)
+  $('#tools').innerHTML = nav(true)
   $$('#rail [data-route]').forEach(
     (b) =>
       (b.onclick = () => {
@@ -266,6 +200,22 @@ function sidebar() {
 }
 async function openCase(id) {
   const turn = ++opening
+  switching = $('#upload').disabled = true
+  const label = catalog.Cases.find((x) => x.ID === id)?.Name || 'caso'
+  $('#bread').textContent = $('#caseName').textContent = 'Abriendo ' + label + '…'
+  work.inert = true
+  try {
+    return await resolveCase(id, turn)
+  } finally {
+    if (turn === opening) {
+      switching = work.inert = false
+      sidebar()
+      if (c) watchIngest(c.ID)
+    }
+  }
+}
+
+async function resolveCase(id, turn) {
   let data
   for (;;) {
     await flushSave()
@@ -278,7 +228,7 @@ async function openCase(id) {
     if (c?.ID !== id || (pending === lastSave && marks === markRevision)) break
   }
   if (c?.ID !== id) {
-    historyAI = []
+    clearConversation()
     setChat(false)
     $('#chat').replaceChildren()
   }
@@ -286,7 +236,7 @@ async function openCase(id) {
   v = c.View
   savedViews.set(v, structuredClone(v))
   if (c.StaleRule)
-    toast('Se quitaron filtros de detección sin resultados vigentes. Vuelve a ejecutar las reglas para usarlos.')
+    toast('Hay vistas pendientes de volver a ejecutar su regla en Detecciones.')
   c.Sources ??= []
   c.Fields ??= []
   if (!v.Tabs?.length) {
@@ -310,21 +260,14 @@ function loadTab(tab) {
   v.Filter.Equals ??= {}
   v.Raw = !!tab.Raw
   v.Order = tab.Order
-  v.Columns = (tab.Columns || []).filter((k) => c.Fields.includes(k))
-  if (!v.Columns.length) {
-    v.Columns = selected()
-    if (v.Columns.length < 4) v.Columns = [...new Set([...v.Columns, ...c.Fields])].slice(0, 7)
-  }
-  v.Charts = tab.Charts ?? ['action', 'vendor', 'src_ip', 'dst_port'].filter((k) => c.Fields.includes(k))
+  Object.assign(v, client.load_fields(c.Fields, c.PANAliases, tab))
+
 }
 
 function renderTabs() {
   $('#analysisTabs').hidden = false
   const list = $('#tabList')
-  list.innerHTML = v.Tabs.map((tab) => {
-    const selected = tab.ID === v.ActiveTab
-    return `<button type="button" role="tab" id="analysis-${tab.ID}" aria-controls="workspace" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${esc(tab.Name)}">${esc(tab.Name)}</button>`
-  }).join('')
+  list.innerHTML = client.tab_list(v.Tabs, v.ActiveTab)
   for (const [i, button] of [...list.children].entries()) {
     button.onclick = () => {
       if (v.Tabs[i].ID !== v.ActiveTab) switchTab(v.Tabs[i])
@@ -360,7 +303,7 @@ function nameTab(tab) {
   $('#tabForm').onsubmit = (e) => {
     e.preventDefault()
     const Name = $('#tabName').value.trim()
-    if (!Name || [...Name].length > 60 || /\p{Cc}/u.test(Name)) {
+    if (!client.valid_name(Name)) {
       $('.error').textContent = 'Escribe un nombre de hasta 60 caracteres sin caracteres de control.'
       return
     }
@@ -399,11 +342,24 @@ function navigate(next, persist = false) {
     work.removeAttribute('aria-labelledby')
   }
   screen = next
+  work.classList.remove('records-only')
   serial++
   controller?.abort()
   controller = new AbortController()
   sidebar()
   work.scrollTop = 0
+  if (analysis && v.Filter.PendingRule) {
+    const name = v.Filter.PendingRule
+    work.innerHTML = `<section class="panel stack"><h1>Vista pendiente de detección</h1><p>La regla <strong>${esc(name)}</strong> no tiene resultados vigentes. Esta vista permanece en espera para conservar su alcance.</p><div class="actions"><button id="reviewRule" class="primary">Revisar en Detecciones</button><button id="removePending">Quitar filtro de regla y ampliar la vista</button></div></section>`
+    $('#reviewRule').onclick = () => navigate('rules')
+    $('#removePending').onclick = () => {
+      delete v.Filter.PendingRule
+      renderTabs()
+      refresh()
+    }
+    chatContext()
+    return
+  }
   if (!c.Total && ['search', 'board', 'ai', 'rules'].includes(next)) {
     work.innerHTML = `<div class="intake stack"><h1>Añade la primera fuente</h1><button class="drop" id="drop">${icon('share')}Arrastra tus logs aquí o pulsa para elegirlos<small>CSV · Syslog · JSON · XML · XLSX · ZIP · 7z · RAR · GZip</small></button><p>El archivo original se conserva junto a su hash SHA-256.</p></div>`
     $('#drop').onclick = () => $('#input').click()
@@ -413,110 +369,150 @@ function navigate(next, persist = false) {
   ;({ search: explore, board: dashboard, sources, notes, rules })[next]()
   chatContext()
 }
+function bindCaseButtons(container) {
+  container.querySelector('#create').onclick = create
+  container.querySelector('#load').onclick = () => {
+    if (modal.open) modal.close()
+    $('#restore').click()
+  }
+}
 function welcome() {
   sidebar()
-  work.innerHTML = `<section class="intake stack"><h1>Casos de investigación</h1><p>Crea un caso para reunir tus registros o abre una copia ZIP de LogAnalysis.</p><div class="actions"><button id="create" class="primary">${icon('plus')}Nuevo caso</button><button id="load">${icon('download')}Importar caso</button></div><button class="case-example" id="demo">${icon('search')}<span>Explorar registros de ejemplo<small>Datos sintéticos de firewall</small></span>${icon('next')}</button></section>`
-  $('#create').onclick = create
-  $('#load').onclick = () => $('#restore').click()
+  work.innerHTML = client.welcome(icon('plus'), icon('download'), icon('search'), icon('next'))
+  bindCaseButtons(work)
   $('#demo').onclick = demo
 }
 async function chooseCase() {
   await loadList()
-  dialog(
-    'Casos',
-    `<div class="actions"><button id="create" class="primary">${icon('plus')}Nuevo caso</button><button id="load">${icon('download')}Importar caso</button></div><div class="list">${catalog.Cases.map((x) => `<button data-id="${x.ID}">${icon('folder')}${esc(x.Name)}<span class="spacer"></span><small>${num(x.Total)} eventos</small></button>`).join('')}</div><small>Ctrl + clic o ⌘ + clic abre el caso en otra pestaña.</small>`,
-  )
-  $('#create').onclick = create
-  $('#load').onclick = () => {
-    modal.close()
-    $('#restore').click()
+  dialog('Casos', client.case_picker(catalog.Cases, catalog.Ingests, icon('plus'), icon('download'), icon('folder')))
+  bindCaseButtons(modal)
+  for (const button of modal.querySelectorAll('[data-id]')) {
+    button.onclick = (e) => {
+      if (e.ctrlKey || e.metaKey) return window.open('/?case=' + encodeURIComponent(button.dataset.id), '_blank')
+      modal.close()
+      openCase(button.dataset.id)
+    }
   }
-  $$('[data-id]').forEach(
-    (b) =>
-      (b.onclick = (e) => {
-        if (e.ctrlKey || e.metaKey) {
-          window.open('/?case=' + b.dataset.id, '_blank')
-          return
-        }
-        modal.close()
-        openCase(b.dataset.id)
-      }),
-  )
 }
 $('#cases').onclick = $('#home').onclick = chooseCase
 function create() {
-  dialog(
-    'Nuevo caso',
-    `<form id="new" class="stack"><label>Nombre del caso<input id="name" required maxlength="120" placeholder="Ej. Perímetro · Sede norte" autofocus></label><button class="primary">Crear caso</button></form>`,
-  )
+  dialog('Nuevo caso', client.case_form())
   $('#new').onsubmit = async (e) => {
     e.preventDefault()
-    const id = await api('new', { Name: $('#name').value })
-    modal.close()
-    await openCase(id)
+    const button = $('#new button')
+    button.disabled = true
+    try {
+      const item = await client.new_case(key, $('#name').value)
+      catalog.Cases.unshift(item)
+      modal.close()
+      await openCase(item.ID)
+    } finally { button.disabled = false }
   }
 }
 async function demo() {
-  const id = await api('new', { Name: 'Laboratorio · Datos sintéticos' })
-  if (!(await openCase(id))) return
-  const lines = []
-  for (let i = 0; i < 96; i++) {
-    const count = Math.floor(
-      2 + 8 * Math.sin(i / 9) ** 2 + 11 * Math.cos(i / 6) ** 4 + 44 * Math.exp(-((i - 61) ** 2) / 13),
-    )
-    for (let j = 0; j < count; j++) {
-      const t = new Date(Date.UTC(2026, 10, 16, 8, i, j * 2)),
-        ip = ((i * 5 + j * 7) % 29) + 1
-      const deny = i > 56 && i < 66 ? j % 4 !== 0 : (i + j) % 5 === 0
-      lines.push(
-        `date=${t.toISOString().slice(0, 10)} time=${t.toISOString().slice(11, 19)} devname="FW-LAB" devid=FGT100D logid="0000000013" type="traffic" subtype="forward" action=${deny ? 'deny' : 'accept'} srcip=192.0.2.${ip} srcport=${41000 + i * 8 + j} dstip=203.0.113.${1 + (j % 9)} dstport=${[443, 53, 80, 22][(i + j) % 4]} proto=${(i + j) % 4 === 1 ? 17 : 6} policyid=${deny ? 0 : 12} sentbyte=${ip * 184}`,
-      )
-    }
+  const item = await client.new_case(key)
+  if (await openCase(item.ID)) {
+    const file = new File([client.demo_records()], 'firewall-demo.log')
+    await upload(new client.UploadBatch([file], false, item.ID, item.Name), false)
   }
-  lines[4] += ' url="stratum+tcp://pool.example.invalid:443"'
-  await upload([new File([lines.join('\n')], 'firewall-demo.log')], false)
 }
-function sendFile(file, restore, signal, id) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open(
-      'POST',
-      restore ? '/api/import' : '/api/add?id=' + id + '&name=' + encodeURIComponent(file.name),
-    )
-    xhr.setRequestHeader('Authorization', 'Bearer ' + key)
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) $('#progress').value = e.loaded / e.total
-    }
-    xhr.upload.onload = () => {
-      $('#process').textContent = 'Indexando ' + file.name + '…'
-      $('#progress').removeAttribute('value')
-    }
-    xhr.onload = () =>
-      xhr.status === 200 ? resolve(JSON.parse(xhr.responseText)) : reject(Error(xhr.responseText))
-    xhr.onerror = () => reject(Error('Se interrumpió la transferencia'))
-    xhr.onabort = () => reject(new DOMException('Cancelado', 'AbortError'))
-    signal.addEventListener('abort', () => xhr.abort(), { once: true })
-    xhr.send(file)
-  })
+
+const ingestChannel = new BroadcastChannel('loganalysis-ingest')
+let ingestPoll
+ingestChannel.onmessage = ({ data }) => {
+  if (importing || switching || c?.ID !== data.id) return
+  clearTimeout(ingestPoll)
+  if (data.done) openCase(data.id)
+  else ingestPoll = setTimeout(() => watchIngest(data.id), 300)
 }
-async function upload(files, restore) {
-  if (!files.length) return
-  const origin = c, turn = opening
-  let id = origin?.ID
-  await flushSave()
-  if (origin !== c || turn !== opening) return
+async function watchIngest(id) {
+  clearTimeout(ingestPoll)
+  if (importing || switching || c?.ID !== id) return
+  const live = await api('progress')
+  if (importing || switching || c?.ID !== id) return
+  catalog.Ingests = live
+  const state = client.watch_progress($('#importStatus'), live, id)
+  if (state === 'poll') ingestPoll = setTimeout(() => watchIngest(id), 1200)
+  if (state === 'complete') await openCase(id)
+}
+
+// XHR exposes upload progress while the server separately reports indexed rows.
+async function sendFile(file, url, label, progressID, signal, notify) {
+  const status = $('#batchLabel'), bar = $('#batchProgress'), xhr = new XMLHttpRequest()
+  const cancel = () => xhr.abort()
+  let active = true, timer
+  async function poll() {
+    try {
+      const live = await api('progress', {}, signal)
+      if (active && !signal.aborted) client.upload_progress(status, label, progressID, live)
+    } catch {
+      if (active && !signal.aborted) client.upload_progress(status, label, progressID)
+    }
+    if (active && !signal.aborted) timer = setTimeout(poll, 1000)
+  }
+  status.textContent = label + ' · Copiando…'
+  bar.hidden = false
+  bar.value = 0
+  poll()
   try {
-    for (const file of files) {
-      const signal = loading('Copiando ' + file.name + '…')
-      const result = await sendFile(file, restore, signal, id)
-      if (restore) {
-        id = result
-        toast('Caso importado. Las reglas se conservan sin ejecutar.')
+    return await new Promise((resolve, reject) => {
+      xhr.open('POST', url)
+      xhr.setRequestHeader('Authorization', 'Bearer ' + key)
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total }
+      xhr.upload.onload = () => {
+        status.textContent = label + ' · Indexando…'
+        bar.hidden = true
       }
+      xhr.onload = () => {
+        if (xhr.status !== 200) return reject(Error(xhr.responseText))
+        try { resolve(JSON.parse(xhr.responseText)) } catch { reject(Error('Respuesta incompleta. Revisa Fuentes.')) }
+      }
+      xhr.onerror = () => reject(Error('Se interrumpió la transferencia'))
+      xhr.onabort = () => reject(new DOMException('Cancelado', 'AbortError'))
+      signal.addEventListener('abort', cancel, { once: true })
+      xhr.send(file)
+      if (notify) ingestChannel.postMessage({ id: progressID })
+    })
+  } finally {
+    active = false
+    clearTimeout(timer)
+    signal.removeEventListener('abort', cancel)
+  }
+}
+function reviewFiles(files, restore) {
+  if (!files.length || switching || importing || (!restore && !c)) return
+  const origin = c, turn = opening
+  const batch = new client.UploadBatch(files, restore, origin?.ID || '', origin?.Name || '')
+  dialog(...batch.review())
+  $('#confirmFiles').onclick = () => {
+    modal.close()
+    if (origin === c && turn === opening) return upload(batch, restore, true)
+    toast('El caso ha cambiado. Selecciona de nuevo los archivos.')
+  }
+}
+
+async function upload(batch, restore, report = false) {
+  if (switching || importing) return
+  const origin = c, turn = opening, status = $('#importStatus')
+  const abort = new AbortController(), { signal } = abort
+  importing = $('#upload').disabled = true
+  batch.start(status)
+  $('#cancelBatch').onclick = () => abort.abort()
+  try {
+    await flushSave()
+    if (origin === c && turn === opening) {
+      await batch.send(signal, restore ? crypto.randomUUID() : '', (...args) => sendFile(...args, signal, !restore))
     }
   } finally {
-    processing.close()
+    importing = false
+    $('#upload').disabled = switching
+    const { id, complete, details } = batch.finish(status, report, icon('close'))
+    batch.free()
+    if (!restore) ingestChannel.postMessage({ id, done: true })
+    $('#closeBatch').onclick = () => { status.hidden = true }
+    $('#batchDetails').onclick = () => dialog(...details)
     if (id && origin === c && turn === opening) await openCase(id)
+    if (!complete && !modal.open) $('#batchDetails')?.click()
   }
 }
 $('#upload').onclick = () => $('#input').click()
@@ -524,7 +520,7 @@ for (const el of [$('#input'), $('#restore')])
   el.onchange = () => {
     const files = Array.from(el.files)
     el.value = ''
-    upload(files, el.id === 'restore')
+    reviewFiles(files, el.id === 'restore')
   }
 work.ondragover = (e) => {
   e.preventDefault()
@@ -534,22 +530,12 @@ work.ondragleave = () => work.classList.remove('drag')
 work.ondrop = (e) => {
   e.preventDefault()
   work.classList.remove('drag')
-  if (c) upload(Array.from(e.dataTransfer.files), false)
+  if (c) reviewFiles(Array.from(e.dataTransfer.files), false)
 }
 $('#export').onclick = async () => {
   const id = c.ID
   await flushSave()
-  const f = document.createElement('form')
-  f.method = 'POST'
-  f.action = '/api/export?id=' + id
-  const el = document.createElement('input')
-  el.name = 'key'
-  el.type = 'hidden'
-  el.value = key
-  f.append(el)
-  document.body.append(f)
-  f.submit()
-  f.remove()
+  client.export_case(id, key)
 }
 
 const src = (id) => c.Sources.find((x) => x.ID === id)?.Name || '—'
@@ -571,11 +557,9 @@ function chips(apply = refresh) {
     () => { f.Source = f.Member = '' },
   ])
   if (f.Rule) items.push(['Regla · ' + f.Rule + ruleCredit(), () => (f.Rule = '')])
-  if (f.From || f.To)
-    items.push([
-      (f.From ? utc(f.From) : '…') + ' – ' + (f.To ? utc(f.To) : '…') + ' UTC',
-      () => (f.From = f.To = 0),
-    ])
+  if (f.From || f.To) items.push([timeLabel(f), () => { f.From = f.To = 0; delete f.Exclusive }])
+  if (f.Session) items.push(['Sesión · ' + phaseNames[f.Session], () => (f.Session = '')])
+  items.push(...advancedChips(f))
   for (const [k, val] of Object.entries(f.Equals)) items.push([k + ' = ' + val, () => delete f.Equals[k]])
   $('.filters').innerHTML =
     items
@@ -590,7 +574,7 @@ function chips(apply = refresh) {
   )
   if ($('#clear'))
     $('#clear').onclick = () => {
-      v.Filter = { Equals: {} }
+      v.Filter = f.PendingRule ? { Equals: {}, PendingRule: f.PendingRule } : { Equals: {} }
       apply()
     }
 }
@@ -610,13 +594,7 @@ function pick(prop, title) {
   )
   const show = () => {
     const q = $('#find').value.toLowerCase()
-    $('.fields').innerHTML = [...new Set([...picked, ...c.Fields])]
-      .filter((k) => k.toLowerCase().includes(q))
-      .map(
-        (k) =>
-          `<label><input type="checkbox" value="${esc(k)}" ${picked.has(k) ? 'checked' : ''}>${esc(k)}</label>`,
-      )
-      .join('')
+    $('.fields').innerHTML = client.field_list(c.Fields, [...picked], q)
     $$('.fields input').forEach(
       (el) => (el.onchange = () => (el.checked ? picked.add(el.value) : picked.delete(el.value))),
     )
@@ -625,10 +603,7 @@ function pick(prop, title) {
   show()
   $('#reset').onclick = () => {
     picked.clear()
-    ;(prop === 'Columns'
-      ? selected()
-      : ['vendor', 'action', 'src_ip', 'dst_port'].filter((k) => c.Fields.includes(k))
-    ).forEach((k) => picked.add(k))
+    client.default_fields(c.Fields, prop === 'Charts').forEach(k => picked.add(k))
     show()
   }
   $('#apply').onclick = () => {
@@ -645,16 +620,32 @@ function pick(prop, title) {
     refresh()
   }
 }
-function filterDialog(applyFilter = refresh) {
+const filterButtons = () => `<div class="actions filter-controls" role="group" aria-label="Filtros de eventos">
+  <button type="button" id="filter" aria-haspopup="dialog">${icon('filter')}Campos</button>
+  <button type="button" id="filterSource" aria-haspopup="dialog">${icon('database')}Fuente</button>
+  <button type="button" id="filterTime" aria-haspopup="dialog">${icon('clock')}Tiempo</button>
+  <button type="button" id="exportSelection" title="ZIP con todos los eventos de la selección en orden de ingesta y sus criterios, sin notas">${icon('download')}Exportar selección</button>
+</div>`
+
+function bindFilterButtons(applyFilter = refresh) {
+  $('#filter').onclick = () => fieldDialog(applyFilter)
+  $('#filterSource').onclick = () => sourceFilterDialog(applyFilter)
+  $('#filterTime').onclick = () => timeDialog(applyFilter)
+  $('#exportSelection').onclick = downloadSelection
+  $('#exportSelection').disabled = !!v.Filter.PendingRule
+}
+
+function sourceFilterDialog(applyFilter) {
   const f = v.Filter
   dialog(
-    'Filtrar eventos',
-    `<label>Fuente<select id="source"><option value="">Todas las fuentes</option>${c.Sources.map((x) => `<option value="${x.ID}" ${x.ID === f.Source ? 'selected' : ''}>${esc(x.Name)}</option>`).join('')}</select></label><label hidden>Archivo interno u hoja<select id="member"></select></label><div class="actions"><label>Desde · UTC<input type="datetime-local" step="1" id="from" value="${f.From ? utc(f.From).replace(' ', 'T') : ''}"></label><label>Hasta · UTC<input type="datetime-local" step="1" id="to" value="${f.To ? utc(f.To).replace(' ', 'T') : ''}"></label></div><label>Campo<select id="field"><option value="">Sin filtro adicional</option>${options(c.Fields)}</select></label><label>Valor exacto<input id="value" autocomplete="off"></label><button class="primary" id="filterApply">Aplicar filtro</button>`,
+    'Filtrar por fuente',
+    `<label>Fuente<select id="source"><option value="">Todas las fuentes</option>${c.Sources.map((x) => `<option value="${x.ID}" ${x.ID === f.Source ? 'selected' : ''}>${esc(x.Name)}</option>`).join('')}</select></label><label hidden>Archivo interno u hoja<select id="member"></select></label><button class="primary" id="filterApply">Aplicar filtro</button>`,
   )
   const source = $('#source'), member = $('#member'), apply = $('#filterApply')
   let memberLoad
   source.onchange = async () => {
     memberLoad?.abort()
+    $('.error').textContent = ''
     const request = new AbortController()
     memberLoad = request
     member.parentElement.hidden = true
@@ -668,79 +659,92 @@ function filterDialog(applyFilter = refresh) {
       for (const { Name, Count } of members) member.add(new Option(Name + ' · ' + num(Count), Name))
       if (id === f.Source && members.some((m) => m.Name === f.Member)) member.value = f.Member
       member.parentElement.hidden = !members.length
+    } catch (e) {
+      if (!request.signal.aborted && source.isConnected) error(e)
     } finally {
       if (!request.signal.aborted) apply.disabled = false
     }
   }
   source.onchange()
   apply.onclick = () => {
-    const t = (sel) => ($(sel).value ? Date.parse($(sel).value + 'Z') / 1000 : 0)
-    const From = t('#from'),
-      To = t('#to')
-    if (From && To && To < From) {
-      $('.error').textContent = 'Revisa el intervalo.'
-      return
-    }
-    Object.assign(f, { Source: source.value, Member: member.value, From, To })
-    const field = $('#field').value
-    if (field) f.Equals = { ...f.Equals, [field]: $('#value').value }
-    applyFilter(field ? 'search' : undefined)
+    Object.assign(f, { Source: source.value, Member: member.value })
+    applyFilter()
   }
 }
 function timeline(s) {
-  $('#hits').textContent = num(s.Total) + (s.Total === 1 ? ' evento' : ' eventos')
-  const peak = Math.max(...s.Bins)
-  if (!peak) {
-    const chart = $('#timeline')
-    chart.hidden = !s.Undated
-    if (s.Undated) {
-      chart.textContent = s.Undated === 1 ? '1 evento sin fecha utilizable.' : num(s.Undated) + ' eventos sin fecha utilizable.'
-      chart.classList.add('undated')
+  const view = client.timeline_chart(s, v.Filter)
+  $('#hits').textContent = view.hits
+  if (view.note) {
+    const note = document.createElement('small')
+    note.setAttribute('role', 'status')
+    note.textContent = view.note
+    $('.filters').after(note)
+  }
+  const timeline = $('#timeline')
+  timeline.hidden = !view.html
+  timeline.classList.toggle('undated', !!view.empty)
+  timeline.innerHTML = view.html
+  if (view.empty) return
+  const bars = $('#timeline .bars'), bins = [...bars.children]
+  const legend = $('#timeline small'), initialLegend = legend.textContent
+  const interval = (first, last) => client.timeline_range(v.Filter, s.Start, s.Step, first, last)
+  const applyRange = (first, last) => {
+    const next = interval(first, last)
+    if (!next) return toast('Intervalo fuera de la ventana actual.')
+    Object.assign(v.Filter, next.bounds)
+    refresh()
+  }
+  bars.onclick = (e) => {
+    const bin = e.target.closest('[data-bin]')
+    if (bin) applyRange(+bin.dataset.bin, +bin.dataset.bin)
+  }
+  let drag
+  const binAt = (x, first, step) => Math.max(0, Math.min(bins.length - 1, Math.round((x - first) / step)))
+  bars.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    const bin = e.target.closest('[data-bin]')
+    const center = (el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.left + rect.width / 2
     }
-    return
+    const first = center(bins[0]), last = center(bins.at(-1))
+    const step = (last - first) / (bins.length - 1)
+    const start = bin ? +bin.dataset.bin : binAt(e.clientX, first, step)
+    drag = { pointer: e.pointerId, startX: e.clientX, start, end: start, first, step, moved: false }
+    const target = bin || bars
+    target.setPointerCapture(e.pointerId)
   }
-  const a = s.Start,
-    h = s.Step
-  const bounds = (i) => [a + i * h, a + (i + 1) * h - 1]
-  $('#timeline').innerHTML =
-    `<div class="row">${icon('chart')}<h3>Actividad</h3><span class="spacer"></span><small>${s.Undated ? num(s.Undated) + ' sin fecha · ' : ''}Intervalos de ${h >= 60 && h % 60 === 0 ? h / 60 + ' min' : h + ' s'} · UTC (asumida si falta zona)</small></div><div class="bars">${s.Bins.map((n, i) => `<button class="${n === peak ? 'peak' : ''}" title="${utc(bounds(i)[0])} UTC · ${num(n)} eventos" aria-label="${utc(bounds(i)[0])}, ${num(n)} eventos" data-bin="${i}"><i style="height:${n ? Math.max(3, (100 * n) / peak) : 0}%"></i></button>`).join('')}</div><div class="axis">${[0, 16, 32, 48, 64, 80, 95].map((i) => `<span>${utc(a + i * h).slice(h > 900 ? 5 : 11, h > 900 ? 16 : 19)}</span>`).join('')}</div>`
-  $$('[data-bin]').forEach(
-    (el) =>
-      (el.onclick = () => {
-        const [lo, hi] = bounds(+el.dataset.bin)
-        v.Filter.From = lo
-        v.Filter.To = hi
-        refresh()
-      }),
-  )
-}
-function cell(k, val) {
-  if (val == null) return '<td class="muted">—</td>'
-  const text = esc(val)
-  if (k === 'action') {
-    const cls = /^(deny|reject|block|drop|denied|blocked|reset|discard)/i.test(val)
-      ? 'bad'
-      : /^(allow|accept|permit|pass|built)/i.test(val)
-        ? 'good'
-        : ''
-    return `<td><span class="tag ${cls}">${text}</span></td>`
+  function previewRange(e) {
+    if (!drag || drag.pointer !== e.pointerId || (!drag.moved && Math.abs(e.clientX - drag.startX) < 4)) return
+    const end = binAt(e.clientX, drag.first, drag.step)
+    if (end === drag.end) return
+    drag.end = end
+    drag.moved = true
+    const lo = Math.min(drag.start, end), hi = Math.max(drag.start, end)
+    bins.forEach((bin, i) => bin.classList.toggle('in-range', lo <= i && i <= hi))
+    const next = interval(drag.start, end)
+    legend.textContent = next?.legend || 'Fuera de la ventana actual'
   }
-  return `<td class="${k.endsWith('_ip') ? 'ip' : ''}" title="${text}">${text}</td>`
+  function clearRange(e) {
+    if (drag?.pointer !== e.pointerId) return
+    drag = undefined
+    bars.querySelectorAll('.in-range').forEach((bin) => bin.classList.remove('in-range'))
+    legend.textContent = initialLegend
+  }
+  bars.onpointermove = previewRange
+  bars.onlostpointercapture = bars.onpointercancel = clearRange
+  bars.onpointerup = (e) => {
+    if (drag?.pointer !== e.pointerId) return
+    previewRange(e)
+    const { start, end, moved } = drag
+    clearRange(e)
+    if (moved) applyRange(start, end)
+  }
 }
 function detail(r, onMark) {
   const pairs = Object.entries(r.Fields)
-  dialog(
-    'Evento #' + num(r.ID),
-    `<p class="break event-origin">${esc(src(r.Source))} ${esc(r.Member)} · Línea ${num(r.Line)}${r.Undated ? ' · Sin fecha utilizable' : ''}</p><section class="event-original stack"><h3>Registro original</h3><pre>${esc(r.Raw)}</pre></section><section id="annotate" class="stack"></section><div class="row"><h3>Campos</h3><small>Pulsa un valor para filtrarlo</small></div><div>${pairs.map(([k, a], i) => `<div class="detail"><span>${esc(k)}</span><button data-field="${i}">${esc(a) || '""'}</button></div>`).join('')}</div>`,
-    'drawer',
-  )
-  const m = r.Mark
-  $('#annotate').innerHTML = `<form id="annotation" class="stack">
-  <label>Clasificación<input list="categories" id="category" required maxlength="64" value="${esc(m?.Category || 'Por revisar')}" placeholder="Elige o escribe una categoría"></label>
-  <div class="actions presets">${['Por revisar', 'Sospechoso', 'Confirmado', 'Descartado', 'Contexto'].map((x) => `<button type="button">${x}</button>`).join('')}</div>
-  <datalist id="categories">${options([...new Set(['Por revisar', 'Sospechoso', 'Confirmado', 'Descartado', 'Contexto', ...Object.keys(c.Categories || {})])])}</datalist>
-  <label>Nota del evento<textarea id="eventNote" maxlength="2000" rows="2" placeholder="¿Por qué es relevante?">${esc(m?.Note)}</textarea></label>
-  <div class="actions"><button id="saveMark" class="primary">${icon('saved')}${m ? 'Actualizar marca' : 'Marcar relevante'}</button>${m ? '<button type="button" id="removeMark">Quitar marca</button>' : ''}</div></form>`
+  dialog('Evento #' + num(r.ID), client.event_detail(r, src(r.Source), c.Categories), 'drawer')
+  mountCorrelation(r)
   $$('.presets button').forEach(
     (button) => (button.onclick = () => ($('#category').value = button.textContent)),
   )
@@ -754,17 +758,21 @@ function detail(r, onMark) {
     }
     onMark(r, { Category, Note })
   }
-  if (m) $('#removeMark').onclick = () => onMark(r, null)
+  if (r.Mark) $('#removeMark').onclick = () => onMark(r, null)
   $$('[data-field]').forEach((b) => (b.onclick = () => filter(...pairs[b.dataset.field])))
 }
+let quickFiltersOpen = true
 function mountQuickFilters(after) {
   if (!catalog.QuickFilters) return
   const id = c.ID, signal = controller.signal
-  const panel = document.createElement('section')
-  panel.className = 'panel stack'
+  const panel = document.createElement('details')
+  panel.id = 'quickFilters'
+  panel.className = 'panel'
+  panel.open = quickFiltersOpen
+  panel.ontoggle = () => { quickFiltersOpen = panel.open }
   panel.hidden = true
   after.after(panel)
-  const active = () => panel.isConnected && !signal.aborted
+  const active = () => panel.isConnected && !signal.aborted && c?.ID === id
   let timer, state, revision = 0, pending = false
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
   const schedule = () => {
@@ -792,9 +800,7 @@ function mountQuickFilters(after) {
       const next = await api('quick-filters-' + op, { Quick: { Scope: state.Scope, ...payload } }, undefined, id)
       if (!active()) return
       if (op === 'apply') {
-        const Equals = { ...v.Filter.Equals, ...next.Filters }
-        if (Object.keys(Equals).length > 64) throw Error('Quita algún filtro antes de aplicar esta propuesta.')
-        v.Filter.Equals = Equals
+        v.Filter.Equals = client.quick_apply(v.Filter.Equals, next.Filters)
         refresh('search')
       } else {
         if (op === 'consent' && payload.Consent && button.isConnected && modal.contains(button)) modal.close()
@@ -815,19 +821,12 @@ function mountQuickFilters(after) {
       panel.replaceChildren()
       return
     }
-    const suggestions = state.Suggestions || []
-    const status = {
-      running: 'Análisis IA en progreso',
-      failed: 'Análisis IA interrumpido. ' + (state.Error || ''),
-      ready: suggestions.length ? 'Aplica una propuesta a esta vista.' : 'No hay propuestas con coincidencias verificadas.',
-      idle: 'El análisis comenzará al añadir eventos al caso.',
-    }[state.Phase] || 'Puedes activar el análisis automático para este caso.'
-    const coverage = state.Partitions ? ` · ${num(state.Processed)} de ${num(state.Total)} eventos procesados · ${num(state.Sent)} de ${num(state.Partitions)} particiones respondidas` : ''
-    panel.innerHTML = `<div class="row"><h2>Filtros rápidos de IA</h2><span class="spacer"></span>${state.Consent ? '<button data-qf="off" class="quiet">Desactivar análisis automático</button>' : '<button data-qf="on">Activar análisis automático</button>'}</div><small role="status">${esc(status + coverage)}</small>${state.Phase === 'failed' ? '<div><button data-qf="retry">Reintentar análisis</button></div>' : ''}${suggestions.length ? '<div class="actions">' + suggestions.map(({Filters, Count}, i) => `<button data-qf-index="${i}" title="Coincidencias en todo el caso">${Object.entries(Filters).map(([field, value]) => esc(field + ' = ' + value)).join(' · ')} <small>(${num(Count)})</small></button>`).join('') + '</div>' : ''}`
+    const last = state.Review?.LastResponse ? ' · Última respuesta válida ' + new Date(state.Review.LastResponse * 1000).toLocaleString('es-ES') : ''
+    panel.innerHTML = client.quick_panel(state, last)
     const on = panel.querySelector('[data-qf="on"]')
     if (on) on.onclick = () => {
       const scope = state.Scope
-      dialog('Autorizar análisis automático', `<p>El modelo <strong>${esc(state.Model)}</strong> en <strong class="break">${esc(state.Endpoint)}</strong> recibirá recuentos por particiones de acción, protocolo y puerto de destino de todo el índice de este caso. Se incluyen las fuentes actuales y las que añadas mientras esté activo.</p><p>El envío contiene exclusivamente esos agregados y los totales de cobertura. Puedes desactivarlo en el Explorador para cancelar el análisis y detener futuros envíos. La autorización caduca al reiniciar el servidor o cambiar de configuración de IA.</p><div class="actions"><button class="primary" id="qf-confirm">Autorizar envíos automáticos</button></div>`)
+      dialog('Autorizar análisis automático', `<p>El modelo <strong>${esc(state.Model)}</strong> en <strong class="break">${esc(state.Endpoint)}</strong> recibirá recuentos por partición de acción, protocolo y puerto de destino, además de los máximos de bytes por registro para algunas combinaciones. Se incluyen las fuentes actuales y las que añadas mientras esté activo.</p><p>Puedes desactivarlo en el Explorador para cancelar el análisis y detener futuros envíos. La autorización caduca al reiniciar el servidor o cambiar de configuración de IA.</p><div class="actions"><button class="primary" id="qf-confirm">Autorizar envíos automáticos</button></div>`)
       $('#qf-confirm').onclick = (e) => change('consent', { Scope: scope, Consent: true }, e.currentTarget)
     }
     const off = panel.querySelector('[data-qf="off"]')
@@ -841,24 +840,54 @@ function mountQuickFilters(after) {
   }
   poll()
 }
+async function resultPage(Query, signal, update) {
+  const res = await api('results', { Query }, signal)
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) throw Error('La búsqueda se interrumpió antes de completar la página.')
+    const parts = (buffer + value).split('\n')
+    buffer = parts.pop()
+    for (const line of parts) {
+      const chunk = JSON.parse(line)
+      if (chunk.Error) throw Error(chunk.Error)
+      update(chunk)
+      if (chunk.Done) return chunk.More
+    }
+  }
+}
+
 function explore() {
   const turn = serial,
     signal = controller.signal
-  const marked = v.Filter.Marked
-  const order = v.Order || v.DefaultOrder || 'ingest'
-  const scopedRule = v.Filter.Rule && hasSelection(v.Filter)
-  work.innerHTML = `<div class="title"><h1>${marked ? 'Relevantes' : 'Explorador'}</h1><small id="hits" role="status">Contando…</small><span class="spacer"></span><button id="explain">${icon('chart')}Explicar selección</button></div>
- <div class="query-tools"><form class="search">${icon('search')}<input type="search" aria-label="Buscar en raw" value="${esc(v.Filter.Text)}" placeholder="IP o texto"><button class="primary">Buscar</button></form><button type="button" id="filter">${icon('filter')}Filtros</button></div>
- <div class="filters"></div>${scopedRule ? '<div class="actions"><button id="globalMatches">Ver coincidencias de todo el caso</button></div>' : ''}${marked ? '<div class="actions"><label class="row">Clasificación<select id="classFilter"><option value="">Todas las categorías</option>' + options([...new Set([...Object.keys(c.Categories || {}), v.Filter.Category].filter(Boolean))], v.Filter.Category) + '</select></label></div>' : ''}<div id="timeline" class="chart panel"><small>Calculando actividad…</small></div>
- <div class="events"><div class="event-tools"><h2>Registros</h2><span class="spacer"></span><div class="segment" role="group" aria-label="Vista de registros"><button id="table" class="${!v.Raw ? 'active' : ''}" aria-pressed="${!v.Raw}">Tabla</button><button id="raw" class="${v.Raw ? 'active' : ''}" aria-pressed="${!!v.Raw}">Raw</button></div><button id="columns" title="Columnas visibles" aria-label="Columnas visibles">${icon('columns')}<span>Columnas</span></button></div><div class="scroll"></div><div class="row foot"><span id="range"></span><span class="spacer"></span><label class="row">Orden<select id="recordOrder" aria-label="Orden de registros"><option value="ingest">Orden de ingesta</option><option value="chronological">Fecha ascendente</option></select></label><button id="prev" title="Página anterior" aria-label="Página anterior" disabled>${icon('back')}</button><button id="next" title="Página siguiente" aria-label="Página siguiente" disabled>${icon('next')}</button></div></div>`
+  const { html, marked, order, pageSize } = client.explorer_view({
+    Filter: v.Filter, Categories: c.Categories, Order: v.Order, DefaultOrder: v.DefaultOrder, Raw: v.Raw,
+    PageSize: localStorage.getItem('loganalysis.pageSize'), Selected: !!hasSelection(v.Filter),
+  }, filterButtons())
+  work.innerHTML = html
   chips()
-  if (scopedRule)
+  if ($('#globalMatches'))
     $('#globalMatches').onclick = () => {
       v.Filter = { Equals: {}, Rule: v.Filter.Rule }
       refresh('search')
     }
   $('#explain').onclick = () => explainSelection()
-  if (!marked) mountQuickFilters($('.filters'))
+  const focus = $('#focusRows'), pages = $('.event-pages'), fold = $('#foldPages')
+  focus.onclick = () => {
+    const on = work.classList.toggle('records-only')
+    focus.setAttribute('aria-pressed', on)
+    focus.textContent = on ? 'Mostrar paneles' : 'Solo registros'
+    work.scrollTop = 0
+  }
+  fold.onclick = () => {
+    pages.hidden = !pages.hidden
+    fold.setAttribute('aria-expanded', !pages.hidden)
+  }
+  if (!marked) {
+    mountTraffic($('#traffic'))
+    mountQuickFilters($('.filters'))
+  }
   if (marked)
     $('#classFilter').onchange = (e) => {
       v.Filter.Category = e.target.value
@@ -869,7 +898,12 @@ function explore() {
     v.Filter.Text = $('.search input').value
     refresh()
   }
-  $('#filter').onclick = () => filterDialog()
+  bindFilterButtons()
+  $('#pageSize').onchange = (e) => {
+    localStorage.setItem('loganalysis.pageSize', e.target.value)
+    refresh()
+    $('#pageSize').focus({ preventScroll: true })
+  }
   $('#recordOrder').value = order
   $('#recordOrder').onchange = (e) => {
     v.Order = e.target.value
@@ -886,9 +920,8 @@ function explore() {
     save()
     render()
   }
-  let page = [],
-    after = [0],
-    offset = [0]
+  let page = []
+  const pager = new client.Pager()
   async function onMark(r, details) {
     const id = c.ID, annotation = $('#annotation')
     const pending = (pendingMarks.get(id) || Promise.resolve()).catch(() => {}).then(
@@ -919,17 +952,25 @@ function explore() {
     const row = work.querySelector('[data-row="' + page.indexOf(r) + '"]')
     if (row) {
       row.classList.toggle('marked', !!details)
-      row.querySelector('.flag').outerHTML = flag(r)
+      row.querySelector('.flag').outerHTML = client.event_flag(r.Mark)
       bind(row)
     }
-  }
-  function flag(r) {
-    const label = r.Mark ? 'Editar marca · ' + r.Mark.Category : 'Marcar como relevante'
-    return `<button type="button" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${!!r.Mark}" class="flag">${icon('saved')}</button>`
   }
   function bind(row) {
     const r = page[row.dataset.row]
     row.onclick = () => detail(r, onMark)
+    row.querySelector('.copyRef').onclick = async (e) => {
+      e.stopPropagation()
+      const origin = c.Sources.find((x) => x.ID === r.Source)
+      const reference = client.event_reference(origin, r.Member || '', r.Line, r.ID)
+      try {
+        await navigator.clipboard.writeText(reference)
+        toast('Referencia copiada')
+      } catch {
+        dialog('Copiar referencia', `<textarea readonly>${esc(reference)}</textarea>`)
+        $('#modal textarea').select()
+      }
+    }
     row.onkeydown = (e) => {
       if (e.key === 'Enter' && e.target === row) row.click()
     }
@@ -950,79 +991,110 @@ function explore() {
     $('#table').classList.toggle('active', !v.Raw)
     $('#raw').setAttribute('aria-pressed', !!v.Raw)
     $('#table').setAttribute('aria-pressed', !v.Raw)
-    $('.scroll').innerHTML = page.length
-      ? `<table><thead><tr><th class="flagcell" aria-label="Marca">${icon('saved')}</th><th>#</th>${marked ? '<th>Clasificación</th><th>Nota</th>' : ''}${v.Raw ? '<th>Registro raw</th>' : v.Columns.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>${page.map((r, i) => `<tr tabindex="0" data-row="${i}" class="${r.Mark ? 'marked' : ''}"><td class="flagcell">${flag(r)}</td><td>${r.Fields.parse_warning ? '<span title="Revisar el formato original" class="tag bad">!</span> ' : ''}${r.ID}</td>${marked ? `<td><span class="tag">${esc(r.Mark.Category)}</span></td><td class="eventnote" title="${esc(r.Mark.Note)}">${esc(r.Mark.Note) || '—'}</td>` : ''}${v.Raw ? `<td class="raw">${esc(r.Raw)}</td>` : v.Columns.map((k) => cell(k, Object.hasOwn(r.Fields, k) ? r.Fields[k] : null)).join('')}</tr>`).join('')}</tbody></table>`
-      : marked && !c.MarkCount
-        ? '<p class="empty">Aún no hay eventos relevantes. Usa el marcador de una fila del Explorador o abre el evento para clasificarlo.</p>'
-        : '<p class="empty">Ningún evento coincide con estos filtros.</p>'
+    $('.scroll').innerHTML = client.event_rows(page, {
+      Filter: v.Filter, Raw: v.Raw, Columns: v.Columns, MarkCount: c.MarkCount, Sources: c.Sources, PANAliases: c.PANAliases,
+    })
     $('.scroll').scrollTop = 0
     $$('[data-row]').forEach(bind)
   }
-  async function load() {
+  const cancel = $('#cancelQuery'), query = new AbortController()
+  const querySignal = AbortSignal.any([signal, query.signal])
+  let counting = true, searching = false
+  cancel.onclick = () => {
+    query.abort()
     $('#prev').disabled = $('#next').disabled = true
-    const p = await api('search', { Query: { Filter: v.Filter, Order: order, After: after.at(-1) } }, signal)
-    if (turn !== serial) return
-    page = p.Rows || []
-    $('#range').textContent = page.length
-      ? num(offset.at(-1) + 1) + ' – ' + num(offset.at(-1) + page.length)
-      : '0 eventos'
-    if (order === 'chronological' && page.some((r) => r.Undated)) $('#range').textContent += ' · Incluye registros sin fecha'
-    $('#prev').disabled = after.length === 1
-    $('#next').disabled = !p.More
-    render()
+    cancel.hidden = true
+    if (searching) $('#range').textContent = `Búsqueda cancelada · ${page.length} filas parciales`
+    if (counting) {
+      $('#hits').textContent = 'Recuento cancelado'
+      $('#timeline').textContent = 'Actividad sin calcular. Pulsa Buscar para reintentar.'
+    }
+  }
+  async function load() {
+    searching = true
+    cancel.hidden = false
+    $('#prev').disabled = $('#next').disabled = true
+    const range = $('#range')
+    range.textContent = 'Buscando…'
+    $('.scroll').replaceChildren()
+    page = []
+    try {
+      const more = await resultPage({ Filter: v.Filter, Order: order, After: pager.after(), Limit: pageSize }, querySignal, (p) => {
+        if (turn !== serial || querySignal.aborted) return
+        if (p.Rows?.length) {
+          page.push(...p.Rows)
+          render()
+        }
+        if (!p.Done) range.textContent = client.query_progress(order, v.Filter, p.Position, c.Total, page.length)
+      })
+      if (turn !== serial || querySignal.aborted) return
+      range.textContent = pager.label(page.length, order === 'chronological' && page.some(r => r.Undated))
+      $('#prev').disabled = pager.at_start()
+      $('#next').disabled = !more
+      if (!page.length) render()
+    } catch (e) {
+      if (!querySignal.aborted) range.textContent = 'Búsqueda incompleta · ' + e.message
+    } finally {
+      searching = false
+      cancel.hidden = !counting || querySignal.aborted
+    }
   }
   $('#prev').onclick = () => {
-    after.pop()
-    offset.pop()
+    pager.back()
     load()
   }
   $('#next').onclick = () => {
-    after.push(page.at(-1).ID)
-    offset.push(offset.at(-1) + page.length)
+    pager.advance(page.at(-1).ID, page.length)
     load()
   }
   load()
-  api('summary', { Query: { Filter: v.Filter, Order: order } }, signal).then((s) => {
-    if (turn === serial) timeline(s)
+  api('summary', { Query: { Filter: v.Filter, Order: order } }, querySignal).then((s) => {
+    if (turn === serial && !querySignal.aborted) timeline(s)
+  }).catch((e) => {
+    if (!querySignal.aborted) {
+      $('#hits').textContent = 'Recuento incompleto'
+      $('#timeline').textContent = e.message
+    }
+  }).finally(() => {
+    counting = false
+    cancel.hidden = !searching || querySignal.aborted
   })
 }
 async function dashboard() {
   const turn = serial
   const Query = { Filter: structuredClone(v.Filter), Charts: [...v.Charts] }
-  work.innerHTML = `<div class="title"><h1>Paneles</h1><small id="hits" role="status">Calculando…</small><span class="spacer"></span><button id="explain" disabled>${icon('chart')}Explicar selección</button><button id="charts">${icon('chart')}Elegir gráficos</button></div><div class="filters"></div><div id="timeline" class="chart panel"></div><div class="grid rank-grid"></div>`
+  work.innerHTML = client.dashboard_view(filterButtons())
   chips()
+  bindFilterButtons()
+  mountTraffic($('#traffic'))
   $('#charts').onclick = () => pick('Charts', 'Agrupar por campo')
   const s = await api('summary', { Query }, controller.signal)
   if (turn !== serial) return
   $('#explain').disabled = false
   $('#explain').onclick = () => explainSelection(Query, s)
   timeline(s)
-  for (const k of v.Charts) {
-    const data = Object.entries(s.Counts[k] || {}).sort((a, b) => b[1] - a[1])
-    const panel = document.createElement('article')
-    panel.className = 'panel'
-    panel.innerHTML = `<div class="rank-heading row"><h3 class="break">${esc(k)}</h3><div class="spacer"></div><small>Hasta 12 valores</small></div>${data.length ? '' : s.Limited[k] ? '<p>Demasiados valores o textos largos. Acota los filtros.</p>' : '<p>Sin valores.</p>'}`
-    data.forEach(([val, n]) => {
-      const b = document.createElement('button')
-      b.className = 'rank'
-      b.title = val
-      b.innerHTML = `<span>${esc(val)}</span><b>${num(n)}</b><i style="width:${(n / data[0][1]) * 100}%"></i>`
-      b.onclick = () => filter(k, val)
-      panel.append(b)
-    })
-    $('.grid').append(panel)
-  }
+  rankCharts(work.querySelector('.rank-grid'), Query.Charts, s, filter)
+}
+
+function rankCharts(grid, fields, s, onSelect) {
+  const panels = client.chart_panels(fields, s, !!onSelect)
+  grid.innerHTML = panels.html
+  if (onSelect) grid.querySelectorAll('button.rank').forEach((button, i) => {
+    button.onclick = () => onSelect(...panels.actions[i])
+  })
 }
 
 function coverageFilters(apply = () => refresh()) {
   chips(apply)
   if (!$('.filters').childElementCount) $('.filters').textContent = 'Todas las fuentes'
-  $('#filter').onclick = () => filterDialog(apply)
+  bindFilterButtons(apply)
 }
 async function loadCoverage(status, Library, render, signal = controller.signal) {
   const id = c.ID
   try {
-    const data = await api('coverage', { Query: { Filter: v.Filter }, Library }, signal, id)
+    const Filter = { ...v.Filter }
+    if (Library) delete Filter.PendingRule
+    const data = await api('coverage', { Query: { Filter }, Library }, signal, id)
     if (signal.aborted || !status.isConnected || c?.ID !== id) return
     status.textContent = data.Total
       ? num(data.Total) + (data.Total === 1 ? ' fila en la selección' : ' filas en la selección')
@@ -1033,13 +1105,7 @@ async function loadCoverage(status, Library, render, signal = controller.signal)
       status.textContent = 'No se pudo calcular la cobertura. ' + e.message
   }
 }
-function coverageText(label, { NonEmpty, Empty, Absent, Unusable }, total) {
-  const detail = [[Empty, Empty === 1 ? 'vacío' : 'vacíos'], [Absent, Absent === 1 ? 'ausente' : 'ausentes'], [Unusable, 'sin fecha utilizable']]
-    .filter(([count]) => count)
-    .map(([count, state]) => num(count) + ' ' + state)
-    .join(' · ')
-  return label + ': ' + num(NonEmpty) + ' de ' + num(total) + (detail ? ' (' + detail + ')' : '')
-}
+const coverageText = client.coverage_text
 
 async function explainSelection(Query = { Filter: structuredClone(v.Filter), Charts: [...v.Charts] }, summary) {
   const opener = $('#explain'), id = c.ID, turn = serial, signal = controller.signal
@@ -1056,19 +1122,8 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
   }
   if (modal.open || turn !== serial || id !== c?.ID) return
 
-  const filters = []
-  const distributions = Query.Charts.map((field) => {
-    const values = Object.entries(summary.Counts[field] || {}).sort((a, b) => b[1] - a[1])
-    const atLimit = !Object.hasOwn(Query.Filter.Equals, field) && Object.keys(Query.Filter.Equals).length >= 64
-    return `<article class="panel stack"><h4 class="break">${esc(field)}</h4>${
-      values.length ? values.map(([value, count]) => {
-        const index = filters.push([field, value]) - 1
-        return `<button type="button" class="row explain-value" data-explain-filter="${index}" aria-label="${esc(`Abrir en Explorador: ${field} = ${value}, ${num(count)} eventos`)}" ${atLimit ? 'disabled title="Límite de filtros alcanzado"' : ''}><span class="break">${esc(value)}</span><b>${num(count)}</b></button>`
-      }).join('') : `<p>${summary.Limited[field] ? 'Distribución omitida. Demasiados valores o textos largos.' : 'Sin valores.'}</p>`
-    }</article>`
-  }).join('')
-  const defaults = aiDefaults()
-  const endpoint = $('#endpoint')?.value.trim() || defaults.endpoint
+  const { filters, distributions } = client.explanation_values(Query, summary)
+  const { endpoint, model } = aiDefaults()
   const canSend = !aiBlocked()
   dialog('Explicar selección', `<section id="explainMetrics" class="stack" aria-labelledby="localMetrics">
     <h3 id="localMetrics">Datos calculados localmente</h3>
@@ -1079,7 +1134,7 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
   <details class="panel explain-ai" ${canSend ? '' : 'open'}><summary>Interpretación opcional con IA</summary>
     ${canSend ? `<form id="explanationForm" class="stack">
       <label>Endpoint de Chat Completions<input id="explainEndpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''} required></label>
-      <label>Modelo<input id="explainModel" value="${esc($('#model')?.value || defaults.model)}" required></label>
+      <label>Modelo<input id="explainModel" value="${esc(model)}" required></label>
       <label>Clave de API (opcional)<input id="explainKey" type="password" autocomplete="off"></label>
       <div class="fields stack"><label><input id="omitIPs" type="checkbox">Omitir IP agregadas</label><label><input id="omitHistory" type="checkbox" checked>Omitir historial del chat</label></div>
       <button id="previewExplanation" class="primary">Revisar envío</button>
@@ -1123,7 +1178,7 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
       model: $('#explainModel').value,
       omit_ips: $('#omitIPs').checked,
       omit_history: $('#omitHistory').checked,
-      history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
+      history: client.ai_history(historyAI),
     }
     const key = $('#explainKey').value
     request.disabled = true
@@ -1142,6 +1197,7 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
         try {
           const result = await api('ai', { Query, AI: { ...AI, key, confirm: res.digest } }, signal, id)
           if (!active() || confirmed !== revision) return
+          recordInference(AI)
           interpretation.innerHTML = `<h3>Interpretación del modelo</h3><pre>${esc(result.answer)}</pre>`
         } catch (e) {
           if (active() && confirmed === revision) error(e)
@@ -1162,10 +1218,7 @@ async function explainSelection(Query = { Filter: structuredClone(v.Filter), Cha
 }
 
 function sources() {
-  work.innerHTML = `<div class="title"><h1>Fuentes</h1><small>${c.Sources.length} archivos</small><span class="spacer"></span><button type="button" id="filter">${icon('filter')}Filtros</button></div><div class="filters"></div>
- <section class="panel stack"><h2>Cobertura de campos</h2><small id="sourceCoverage" role="status">Calculando cobertura…</small><div class="stack" id="sourceCoverageFields"></div></section>
- <p>El hash SHA-256 se calcula sobre los bytes originales. Al exportar y restaurar el caso se vuelve a verificar.</p>
- ${c.Sources.map((x, i) => `<article class="panel stack"><div class="title">${icon('file')}<h3 class="break">${esc(x.Name)}</h3><span class="spacer"></span><button data-source="${i}">Ver eventos ${icon('next')}</button></div><p>${bytes(x.Size)} · ${num(x.Count)} eventos</p><pre>${x.SHA256}</pre></article>`).join('')}`
+  work.innerHTML = client.source_list(c.Sources, filterButtons())
   coverageFilters()
   loadCoverage($('#sourceCoverage'), false, ({ Total, Fields }) => {
     if (!Total) return
@@ -1187,7 +1240,7 @@ function sources() {
   )
 }
 function notes() {
-  work.innerHTML = `<div class="title"><h1>Notas de investigación</h1><span class="spacer"></span><button id="save">Guardar</button></div><p>Las notas se conservan dentro del caso y de su copia exportada.</p><textarea id="notes" class="mono spacer" aria-label="Notas del caso" placeholder="Registra fechas, referencias a las fuentes y hallazgos…" maxlength="300000"></textarea>`
+  work.innerHTML = client.notes_form()
   $('#notes').value = v.Notes || ''
   $('#notes').oninput = (e) => {
     v.Notes = e.target.value
@@ -1198,48 +1251,15 @@ function notes() {
   }
   $('#save').onclick = save
 }
-const sampleRules = {
-  sigma: `title: Tráfico denegado
-logsource:
-  category: firewall
-detection:
-  bloqueo:
-    action: [deny, drop, block, denied]
-  condition: bloqueo`,
-  yara: `rule TraficoDenegado {
-  strings:
-    $deny = "deny" nocase
-    $drop = "drop" nocase
-  condition:
-    any of them
-}`,
-}
+
 function ruleCredit() {
   const author = v.Rules.find((r) => r.Name === v.Filter.Rule)?.Author
   return author ? ' · ' + author : ''
 }
-function missingFields(r) {
-  return (r.Fields || []).filter((group) => !group.split('|').some((key) => c.Fields.includes(key)))
-}
-function hasSelection(f) {
-  return f.Source || f.Member || f.From || f.To || f.Text || f.Marked || f.Category || Object.keys(f.Equals).length
-}
+const hasSelection = client.has_selection
 async function rules() {
   const turn = serial, screenSignal = controller.signal
-  work.innerHTML = `<div class="title"><h1>Detecciones</h1><small id="rulesCount"></small><span class="spacer"></span><button type="button" id="filter">${icon('filter')}Filtros</button></div><div class="filters"></div>
- <div class="grid rule-layout"><article class="panel stack"><h2>Editor de reglas</h2>
- <div class="row"><label class="spacer">Nombre<input id="ruleName" maxlength="80" value="Tráfico denegado"></label><label>Formato<select id="kind"><option value="sigma">Sigma</option><option value="yara">YARA</option></select></label></div>
- <textarea id="code" class="mono" aria-label="Código de la regla" rows="13" spellcheck="false"></textarea>
- <p>Se examinan todos los eventos del caso. Sigma usa los campos extraídos y YARA el texto raw. Se admite un subconjunto de cada lenguaje.</p>
- <div class="actions"><button id="readRule">Cargar archivo</button><input id="ruleFile" type="file" hidden accept=".yml,.yaml,.yar,.yara,.txt"><button id="scan" class="primary">${icon('shield')}Ejecutar y guardar</button></div>
- <small id="credit" class="break" aria-live="polite"></small>
- <section id="runResult" class="stack" hidden><h3 id="runName" class="break"></h3><p id="runTotals" role="status"></p><div class="actions"><button id="viewSelection" class="primary" aria-describedby="runTotals">Ver coincidencias en esta selección</button><button id="viewGlobal" aria-describedby="runTotals">Ver coincidencias de todo el caso</button></div></section>
- <h2>Reglas del caso</h2><p>Si repites un nombre se actualiza esa regla.</p><div id="caseRules" class="stack"></div></article>
- <article class="panel stack"><div class="row"><h2>Biblioteca local</h2><small id="localCount" aria-live="polite"></small></div>
- <small id="libraryCoverage" role="status">Calculando cobertura…</small>
- <div class="row"><input type="search" class="spacer" id="ruleSearch" aria-label="Buscar regla" placeholder="Regla, campo o autor"><select id="ruleOrigin" aria-label="Origen de reglas"><option value="">Todo origen</option></select></div>
- <label class="available"><input type="checkbox" id="onlyAvailable" disabled> Solo con algún valor en cada campo de la selección</label>
- <div id="library" class="stack" aria-label="Plantillas instaladas"></div></article></div>`
+  work.innerHTML = client.rule_editor(num(c.Total), filterButtons())
   let updateCoverage
   function applyCoverageFilters() {
     modal.close()
@@ -1261,18 +1281,14 @@ async function rules() {
     kind.value = r.Kind
     code.value = r.Source
     originalAuthor = r.Author || ''
-    const origin = r.Origin && r.Origin !== 'LogAnalysis' ? r.Origin + ' · DRL 1.1' : ''
-    const hint = missingFields(r).length
-      ? 'Si faltan columnas, adapta los campos al caso o reimporta su ZIP para reconstruir el índice.'
-      : ''
-    $('#credit').textContent = [origin, originalAuthor, hint].filter(Boolean).join(' · ')
+    $('#credit').textContent = client.rule_credit(r, c.Fields)
     code.focus()
     code.setSelectionRange(0, 0)
     code.scrollTop = 0
   }
   kind.onchange = () => {
     originalAuthor = $('#credit').textContent = ''
-    code.value = sampleRules[kind.value]
+    code.value = client.sample_rule(kind.value)
   }
   kind.onchange()
   function renderCaseRules() {
@@ -1281,6 +1297,11 @@ async function rules() {
     $$('[data-rule]').forEach((b) => (b.onclick = () => edit(v.Rules[b.dataset.rule])))
   }
   renderCaseRules()
+  if (v.Filter.PendingRule) {
+    const rule = v.Rules.find((x) => x.Name === v.Filter.PendingRule)
+    if (rule) edit(rule)
+    else $('#credit').textContent = 'Falta la definición de ' + v.Filter.PendingRule + '. Revísala antes de ejecutar.'
+  }
   $('#readRule').onclick = () => $('#ruleFile').click()
   $('#ruleFile').onchange = async (e) => {
     const file = e.target.files[0]
@@ -1293,6 +1314,11 @@ async function rules() {
     const rule = { Name: name.value.trim(), Source: code.value, Kind: kind.value }
     const origin = c, id = c.ID, author = originalAuthor
     const selection = { ...structuredClone(v.Filter), Rule: rule.Name }
+    if (selection.PendingRule && selection.PendingRule !== rule.Name) {
+      toast('Para recuperar la vista, revisa y ejecuta la regla ' + selection.PendingRule + '. Usa otra pestaña para una regla distinta.')
+      return
+    }
+    delete selection.PendingRule
     const global = { Equals: {}, Rule: rule.Name }
     const operation = loading('Evaluando ' + num(c.Total) + ' eventos…')
     const signal = AbortSignal.any([operation, screenSignal])
@@ -1308,6 +1334,13 @@ async function rules() {
       if (c !== origin || signal.aborted || turn !== serial) return
       rule.Author = Author || author
       v.Rules = [rule, ...v.Rules.filter((r) => r.Name !== rule.Name)]
+      for (const tab of v.Tabs) {
+        if (tab.Filter?.PendingRule === rule.Name) {
+          tab.Filter.Rule = rule.Name
+          delete tab.Filter.PendingRule
+        }
+      }
+      renderTabs()
       if (!hasSelection(selection)) {
         show(global)
         toast(matches(Count) + ruleCredit())
@@ -1353,30 +1386,9 @@ async function rules() {
   for (const label of new Set(library.map((r) => r.Origin))) origin.add(new Option(label))
   let coverage, coverageRequest
   const status = $('#libraryCoverage')
-  const groups = (r) => r.Fields?.length ? r.Fields : ['raw']
-  const label = (group) => group === 'raw' ? 'Texto original (raw)' : group.replaceAll('|', ' o ')
-  function showRuleCoverage(button, r) {
-    const stats = button.querySelector('.coverage-fields')
-    stats.textContent = groups(r).map((group) => coverage?.Total
-      ? coverageText(label(group), coverage.Fields[group], coverage.Total)
-      : label(group)).join('  ·  ')
-    stats.classList.toggle('missing', !!coverage?.Total && groups(r).some((g) => !coverage.Fields[g].NonEmpty))
-  }
   function renderLibrary() {
-    const term = search.value.toLowerCase().trim()
-    list.replaceChildren()
-    for (const [i, r] of library.entries()) {
-      if (origin.value && r.Origin !== origin.value) continue
-      if (![r.Name, r.Kind, r.Description, r.Author, r.Fields, r.Origin].join(' ').toLowerCase().includes(term)) continue
-      if (available.checked && coverage?.Total && groups(r).some((g) => !coverage.Fields[g].NonEmpty)) continue
-      const button = document.createElement('button')
-      button.className = 'template'
-      button.dataset.template = i
-      button.innerHTML = `<span class="tag">${esc(r.Kind)}</span><strong>${esc(r.Name)}</strong><small>${esc(r.Description)}</small><small class="coverage-fields mono"></small><small>${esc(r.Origin)}${r.Author && r.Author !== r.Origin ? ' · ' + esc(r.Author) : ''}</small>`
-      showRuleCoverage(button, r)
-      button.onclick = () => edit(r)
-      list.append(button)
-    }
+    list.innerHTML = client.library_rows(library, coverage, search.value, origin.value, available.checked)
+    for (const button of list.children) button.onclick = () => edit(library[button.dataset.template])
     const count = list.childElementCount
     $('#localCount').textContent = count + ' de ' + library.length
     if (!count) list.textContent = 'Sin plantillas para estos filtros.'
@@ -1384,17 +1396,12 @@ async function rules() {
   }
   search.oninput = origin.onchange = available.onchange = renderLibrary
   function updateLibraryRows() {
-    if (available.checked) {
-      const scroll = list.scrollTop
-      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.template : undefined
-      renderLibrary()
-      if (focused !== undefined)
-        (list.querySelector(`[data-template="${focused}"]`) || search).focus({ preventScroll: true })
-      list.scrollTop = scroll
-      return
-    }
-    for (const button of list.querySelectorAll('[data-template]'))
-      showRuleCoverage(button, library[button.dataset.template])
+    const scroll = list.scrollTop
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.template : undefined
+    renderLibrary()
+    if (focused !== undefined)
+      (list.querySelector(`[data-template="${focused}"]`) || search).focus({ preventScroll: true })
+    list.scrollTop = scroll
   }
   renderLibrary()
   updateCoverage = () => {
@@ -1404,8 +1411,14 @@ async function rules() {
     coverage = undefined
     available.disabled = true
     status.textContent = 'Calculando cobertura…'
+    const scope = $('#scanScope')
+    const prefix = v.Filter.PendingRule ? 'Vista pendiente de ' + v.Filter.PendingRule + '. Cobertura antes de ejecutar la regla' : 'Cobertura de la selección'
+    scope.textContent = prefix + (hasSelection({ ...v.Filter, PendingRule: '' }) || v.Filter.Rule
+      ? ' · calculando… Los filtros no limitan la ejecución.'
+      : ' · ' + num(c.Total) + ' de ' + num(c.Total) + ' eventos. Los filtros de la vista no limitan la ejecución.')
     updateLibraryRows()
     loadCoverage(status, true, (data) => {
+      scope.textContent = prefix + ' · ' + num(data.Total) + ' de ' + num(c.Total) + ' eventos. Los filtros de la vista no limitan la ejecución.'
       coverage = data
       available.disabled = !data.Total
       updateLibraryRows()
@@ -1413,9 +1426,7 @@ async function rules() {
   }
   updateCoverage()
 }
-function aiReview(endpoint, res) {
-  return `<p class="break">Destino · ${esc(endpoint)}</p><small>${num(res.bytes)} bytes · ${res.rtk ? 'RTK' : 'Compactación local'} · Ahorro de ${num(res.saved)} bytes frente a JSON</small><pre>${esc(res.preview)}</pre><button class="primary" id="send">Confirmar y enviar al modelo</button>`
-}
+const aiReview = client.ai_review
 const sameValue = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 let proposalWriting = false
 
@@ -1442,86 +1453,13 @@ function sameProposalSelection(context, current) {
 
 const sameProposalContext = (context) => !!c && context.revision === proposalContext().revision
 
-function proposalScope({ owner, tabName, selection: { Filter: f } }) {
-  const source = owner.Sources.find(({ ID }) => ID === f.Source)?.Name || f.Source || 'Todas las fuentes'
-  return [owner.Name, tabName, source, f.Member].filter(Boolean).join(' · ')
-}
-
-function proposalFilters(f) {
-  return [
-    f.Text && 'Texto · ' + f.Text,
-    f.Rule && 'Regla · ' + f.Rule,
-    (f.Marked || f.Category) && ['Relevantes', f.Category].filter(Boolean).join(' · '),
-    (f.From || f.To) && (f.From ? utc(f.From) : '…') + ' – ' + (f.To ? utc(f.To) : '…') + ' UTC',
-    ...Object.entries(f.Equals).map(([field, value]) => field + ' = ' + value),
-  ].filter(Boolean).join(' · ') || 'Sin filtros adicionales'
-}
-
-function proposalSelection(suggestion, before, fields) {
-  const { columns, charts, filters } = suggestion
-  const lists = [[columns, 12], [charts, 4]]
-  const validFields = lists.every(([items, max]) => items == null ||
-    (Array.isArray(items) && items.length <= max && items.every((field) => fields.includes(field))))
-  if (!validFields || (filters != null && (typeof filters !== 'object' || Array.isArray(filters)))) {
-    throw Error('La vista propuesta contiene campos o filtros inválidos.')
-  }
-  const entries = Object.entries(filters || {})
-  if (entries.length > 3 || entries.some(([field, value]) => !fields.includes(field) || typeof value !== 'string' || !value) ||
-      !(columns?.length || charts?.length || entries.length)) {
-    throw Error('La vista propuesta está vacía o contiene filtros inválidos.')
-  }
-  const after = structuredClone(before)
-  after.Filter.Equals = { ...after.Filter.Equals, ...filters }
-  if (Object.keys(after.Filter.Equals).length > 64) throw Error('La vista supera el máximo de 64 filtros exactos.')
-  if (columns?.length) {
-    after.Columns = [...new Set(columns)]
-    after.Raw = false
-  }
-  if (charts?.length) after.Charts = [...new Set(charts)]
-  return after
-}
-
-function proposalDelta(before, after) {
-  const changes = []
-  for (const prop of ['Columns', 'Charts', 'Raw']) {
-    if (!sameValue(before[prop], after[prop])) changes.push({ prop, before: before[prop], after: after[prop] })
-  }
-  for (const key of Object.keys(after.Filter.Equals)) {
-    const old = Object.hasOwn(before.Filter.Equals, key) ? before.Filter.Equals[key] : null
-    if (old !== after.Filter.Equals[key]) changes.push({ prop: 'Equals', key, before: old, after: after.Filter.Equals[key] })
-  }
-  return changes
-}
-
-const readProposalValue = (view, { prop, key }) => prop === 'Equals'
-  ? (Object.hasOwn(view.Filter.Equals || {}, key) ? view.Filter.Equals[key] : null)
-  : view[prop]
-
-function mergeProposalSave(view, initial, startingFilter, baseline, saved) {
-  function merge(target, started, old, updated) {
-    for (const [field, value] of Object.entries(updated)) {
-      if (!sameValue(old[field], value) && sameValue(target[field], started[field])) target[field] = value
-    }
-  }
-  const { Filter, ...rest } = saved
-  merge(view, initial, baseline, rest)
-  if (view.Filter !== startingFilter || (view.Filter.Source || '') !== (initial.Filter.Source || '') ||
-      (view.Filter.Member || '') !== (initial.Filter.Member || '')) return
-  const { Equals, ...scope } = Filter
-  merge(view.Filter, initial.Filter, baseline.Filter, { Member: '', ...scope })
-  const keys = new Set([...Object.keys(baseline.Filter.Equals || {}), ...Object.keys(Equals || {})])
-  for (const key of keys) {
-    const entry = { prop: 'Equals', key }
-    const value = readProposalValue(saved, entry)
-    if (value === readProposalValue(baseline, entry) || readProposalValue(view, entry) !== readProposalValue(initial, entry)) continue
-    if (value === null) delete view.Filter.Equals[key]
-    else view.Filter.Equals = { ...view.Filter.Equals, [key]: value }
-  }
-}
+const proposalScope = ({ owner, tabName, selection }) =>
+  client.proposal_scope(owner.Name, tabName, owner.Sources, selection.Filter)
+const proposalFilters = f =>
+  client.proposal_filters(f, phaseNames[f.Session] || '', f.From || f.To ? timeLabel(f) : '', advancedLabels(f))
 
 async function saveProposal(context, changes, undo = false) {
   const { owner, view, tab } = context
-  const target = undo ? 'before' : 'after'
   if (saveTimer) save()
   proposalWriting = true
   const close = modal.querySelector('#close')
@@ -1531,32 +1469,14 @@ async function saveProposal(context, changes, undo = false) {
     if (!sameProposalContext(context)) throw Error('La selección ha cambiado. Revisa la vista de nuevo.')
     const baseline = savedViews.get(view)
     if (!baseline) throw Error('Vuelve a abrir el caso antes de revisar la propuesta.')
-    const baselineTab = baseline.Tabs?.find(({ ID }) => ID === tab) || baseline
     const startingFilter = view.Filter
     const initial = structuredClone(view)
-    if (undo && changes.some((change) => !sameValue(readProposalValue(view, change), change.after))) {
-      throw Error('La vista se ha editado después de aplicarla. Se han conservado esos cambios.')
-    }
-    const ViewChange = {
-      TabID: tab,
-      Source: initial.Filter.Source || '',
-      Member: initial.Filter.Member || '',
-      Filter: undo ? null : initial.Filter,
-      Equals: Object.create(null),
-    }
-    for (const change of changes) {
-      const { prop, key } = change
-      const pair = { Before: readProposalValue(baselineTab, change), After: change[target] }
-      if (prop === 'Equals') ViewChange.Equals[key] = pair
-      else ViewChange[prop] = pair
-    }
+    const ViewChange = client.proposal_patch(tab, initial, baseline, changes, undo)
     const saved = await api('save', { ViewChange }, undefined, owner.ID)
     savedViews.set(view, saved)
-    const updatedTab = saved.Tabs?.find(({ ID }) => ID === tab) || saved
-    const { Columns, Charts, Raw, Filter } = updatedTab
-    mergeProposalSave(view, initial, startingFilter, {
-      ...baselineTab, Notes: baseline.Notes, Rules: baseline.Rules,
-    }, { Columns, Charts, Raw, Filter, Notes: saved.Notes, Rules: saved.Rules })
+    const update = client.proposal_merge(tab, view, initial, baseline, saved, view.Filter === startingFilter)
+    Object.assign(view, update.view)
+    Object.assign(view.Filter, update.filter)
     rememberTab()
     if (c === owner && v === view && $('#notes') && initial.Notes !== view.Notes) $('#notes').value = view.Notes
   })
@@ -1583,24 +1503,16 @@ function reviewProposal(turn, update) {
     const needsReview = !useCurrent && origin.revision !== context.revision
     let after, changes, invalid
     try {
-      after = proposalSelection(turn.view, before, c.Fields)
-      changes = proposalDelta(before, after)
+      ;({ after, changes } = client.proposal(turn.view, before, c.Fields))
     } catch (e) {
       invalid = e.message
     }
     dialog('Revisar vista propuesta',
       `<p class="break"><strong>Ámbito consultado</strong> · ${esc(proposalScope(origin))}<br>${esc(proposalFilters(origin.selection.Filter))}</p>
       <p class="break"><strong>Ámbito de aplicación</strong> · ${esc(proposalScope(context))}</p>
-      ${after ? [
-        ['Filtros', proposalFilters(before.Filter), proposalFilters(after.Filter)],
-        ['Columnas', before.Columns.join(', '), after.Columns.join(', ')],
-        ['Gráficos', before.Charts.join(', '), after.Charts.join(', ')],
-        ['Vista de registros', before.Raw ? 'Raw' : 'Tabla', after.Raw ? 'Raw' : 'Tabla'],
-      ].map(([label, old, next]) => `<div class="break"><strong>${label}</strong><br>${old === next
-        ? esc(old || 'Ninguno') + ' · Sin cambios'
-        : 'Antes · ' + esc(old || 'Ninguno') + '<br>Después · ' + esc(next || 'Ninguno')}</div>`).join('') : ''}
+      ${after ? client.review_diff(before, after, proposalFilters(before.Filter), proposalFilters(after.Filter)) : ''}
       <p id="proposalCounts" role="status"></p>
-      <div class="actions"><button id="proposalRecheck" hidden>Revisar selección actual</button>
+      <div class="actions proposal-controls"><button id="proposalRecheck" hidden>Revisar selección actual</button>
       <button id="proposalConfirm" class="primary" disabled>Confirmar y aplicar</button></div>`,
       'wide',
     )
@@ -1630,10 +1542,7 @@ function reviewProposal(turn, update) {
       const [old, next] = await Promise.all([first, second])
       if (!active()) return
       if (!unchanged()) return reviewAgain('La selección ha cambiado. Vuelve a revisar los recuentos.')
-      if (![old.Total, next.Total].every((n) => Number.isSafeInteger(n) && n >= 0)) throw Error('Recuento local inválido.')
-      counts.textContent = 'Eventos antes · ' + num(old.Total) + ' · Después · ' + num(next.Total) +
-        (next.Total === 0 ? ' · La selección propuesta está vacía.' : '') +
-        (changes.length ? '' : ' · La vista ya coincide con la propuesta.')
+      counts.textContent = client.review_counts(old.Total, next.Total, changes.length > 0)
       confirm.disabled = !changes.length
     } catch (e) {
       if (active()) reviewAgain('No se pudieron calcular los recuentos locales. ' + e.message)
@@ -1691,47 +1600,40 @@ async function undoProposal(turn, update) {
   }
 }
 
-const localAIEndpoint = 'http://127.0.0.1:11434/v1/chat/completions'
 const aiBlockedMessage = 'El administrador debe definir un LOGANALYSIS_AI_ENDPOINT válido.'
 const aiBlocked = () => (catalog.Remote || catalog.EndpointManaged) && !catalog.Endpoint
 const aiKey = (endpoint) => aiCredential?.endpoint === endpoint ? aiCredential.key : ''
-function aiDefaults() {
-  let saved
-  try {
-    saved = JSON.parse(localStorage.getItem('ai-settings'))
-  } catch {
-    // Older or damaged preferences can be replaced when the user saves again.
-  }
-  return {
-    endpoint: catalog.Endpoint || (typeof saved?.endpoint === 'string' && saved.endpoint) || localAIEndpoint,
-    model: (typeof saved?.model === 'string' && saved.model) || catalog.Model || '',
-  }
-}
+const aiDefaults = () => client.ai_defaults(catalog.Endpoint || '', catalog.Model || '')
+const localAIAddress = client.local_ai_address
 
-function localAIAddress(endpoint) {
-  try {
-    const url = new URL(endpoint)
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash &&
-      url.pathname.endsWith('/chat/completions') &&
-      (['localhost', '[::1]'].includes(url.hostname) || /^(127(?:\.\d{1,3}){3}|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/.test(url.hostname))
-  } catch {
-    return false
-  }
+const lastInference = new Map()
+function recordInference({ endpoint, model, explain }) {
+  const task = explain ? 'Explicar selección' : 'chat'
+  lastInference.set(endpoint + '\n' + model, task + ' · ' + new Date().toLocaleString('es-ES'))
 }
-
 function setupModelDiscovery(url, name) {
   const panel = $('#aiDiscovery'), picker = $('#discoveredModels'), refresh = $('#refreshModels')
   const status = $('#aiDiscoveryStatus'), choice = picker.closest('label')
-  let probe, timer
+  let probe, timer, detected
+  function displayModel() {
+    const model = name.value.trim()
+    const { id, message } = client.model_status(detected, model)
+    picker.value = id
+    const last = lastInference.get(url.value.trim() + '\n' + model)
+    $('#lastInference').textContent = model ? 'Última inferencia correcta en esta pestaña · ' + (last || 'Sin confirmar') : ''
+    if (detected?.length) status.textContent = message
+  }
 
   function discover(delay = 0) {
     probe?.abort()
     clearTimeout(timer)
     const endpoint = url.value.trim()
     panel.hidden = !localAIAddress(endpoint)
+    detected = undefined
     choice.hidden = true
     picker.replaceChildren(new Option('Selecciona uno de los modelos', ''))
     status.textContent = ''
+    displayModel()
     if (panel.hidden) return
 
     const signal = (probe = new AbortController()).signal
@@ -1744,9 +1646,10 @@ function setupModelDiscovery(url, name) {
         const models = await api('ai-models', { AI: { endpoint } }, signal, null)
         if (!current()) return
         for (const { id, loaded } of models) picker.add(new Option(loaded ? `${id} · En memoria` : id, id))
-        picker.value = [...picker.options].some((option) => option.value === name.value) ? name.value : ''
+        detected = models
         choice.hidden = !models.length
         status.textContent = models.length ? '' : 'El proveedor local no ofrece modelos. Puedes escribir su nombre a mano.'
+        displayModel()
       } catch (e) {
         if (current()) status.textContent = `${e.message}. Puedes escribir el modelo a mano.`
       } finally {
@@ -1761,7 +1664,7 @@ function setupModelDiscovery(url, name) {
       name.dispatchEvent(new Event('input', { bubbles: true }))
     }
   }
-  name.oninput = () => { picker.value = [...picker.options].some((option) => option.value === name.value) ? name.value : '' }
+  name.oninput = displayModel
   refresh.onclick = () => discover()
   modal.addEventListener('close', () => {
     if (modal.open && panel.isConnected) return
@@ -1771,119 +1674,161 @@ function setupModelDiscovery(url, name) {
   return discover
 }
 
+function updateChatControls() {
+  client.chat_controls(Boolean(v?.Filter?.PendingRule), aiBlocked() ? aiBlockedMessage : '', aiDefaults().model, Boolean(chatRequest))
+}
+
+function clearConversation() {
+  chatRequest?.abort()
+  chatRequest = undefined
+  for (const turn of historyAI) turn.loadingPanel?.abort()
+  historyAI = []
+}
+
+function showGeneratedPanel(turn) {
+  if (!historyAI.includes(turn) || c?.ID !== turn.context.owner.ID) return
+  const { query, summary } = turn.panel
+  dialog('Panel generado',
+    `<p class="break">${esc(proposalScope(turn.context))}<br>${esc(proposalFilters(query.Filter))}</p>
+    <p id="panelTotals"><b>${num(summary.Total)} eventos</b> · ${num(summary.Undated)} sin fecha</p>
+    <small>Resultados calculados al generar el panel. La vista de trabajo se conserva.</small>
+    <div id="generatedPanel" class="grid rank-grid"></div>`, 'wide')
+  rankCharts($('#generatedPanel'), query.Charts, summary)
+}
+
 function ai() {
-  const { endpoint, model } = aiDefaults()
-  $('#chat').innerHTML =
-    `<div class="row chat-head">${icon('bot')}<h2>Asistente IA</h2><span class="spacer"></span><button class="quiet" id="chatSettings" title="Configuración de IA" aria-label="Configuración de IA">${icon('settings')}</button><button class="quiet" id="hideChat" title="Cerrar (Esc)" aria-label="Cerrar chat">${icon('close')}</button></div>
-  <div id="scope" class="break"></div>
-  <details class="connection" open><summary>Conexión al modelo</summary><div class="stack">
-  <label>Endpoint de Chat Completions<input id="endpoint" value="${esc(endpoint)}" ${catalog.Endpoint ? 'readonly' : ''}></label>
-  <label>Modelo<input id="model" value="${esc(model)}" placeholder="Nombre del modelo"></label>
-  <label>Clave de API (opcional)<input id="key" type="password" autocomplete="off"></label>
-  <small>Los cambios aquí se aplican al caso abierto.</small></div></details>
-  <div id="answers" class="stack" role="log" aria-live="polite"></div>
-  <div class="compose stack">
-  <textarea id="question" aria-label="Pregunta" placeholder="Pregunta por los eventos o pide un panel…" rows="3"></textarea>
-  <div class="row"><button id="forget" class="quiet">Borrar chat</button><span class="spacer"></span><button id="preview" title="Ctrl + Intro" class="primary">Revisar envío ${icon('next')}</button></div></div>`
+  $('#chat').innerHTML = client.chat_markup(icon('bot'), icon('close'), icon('next'))
   $('#hideChat').onclick = () => setChat(false)
-  $('#chatSettings').onclick = openSettings
-  $('#key').value = aiKey(endpoint)
-  $('#question').onkeydown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+  const compose = $('#chat .compose'), draft = $('#question'), log = $('#answers'), feedback = $('#chatError')
+  const label = $('#sendChat span')
+  let pending
+  draft.oninput = () => {
+    label.textContent = 'Enviar'
+    feedback.textContent = ''
+  }
+  draft.onkeydown = (e) => {
+    if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      $('#preview').click()
+      $('#sendChat').click()
     }
   }
-  $('#endpoint').oninput = () => {
-    $('#key').value = ''
+  $('#cancelChat').onclick = () => {
+    chatRequest?.abort()
+    draft.focus()
   }
-  if (aiBlocked()) {
-    $('#preview').disabled = true
-    $('#answers').textContent = aiBlockedMessage
-    return
+  function panelButton(turn, button) {
+    client.chat_button(button, turn.panel?.summary.Total, turn.panelError || '')
+    button.onclick = () => turn.panel ? showGeneratedPanel(turn) : generatePanel(turn)
+  }
+  async function generatePanel(turn) {
+    const index = historyAI.indexOf(turn)
+    if (index < 0 || turn.loadingPanel) return
+    const request = (turn.loadingPanel = new AbortController())
+    const refreshButton = () => {
+      const button = log.querySelector(`[data-panel="${index}"]`)
+      if (!button || historyAI[index] !== turn) return
+      const atEnd = log.scrollHeight - log.clientHeight - log.scrollTop < 3
+      panelButton(turn, button)
+      if (atEnd) log.scrollTop = log.scrollHeight
+    }
+    turn.panelError = ''
+    refreshButton()
+    try {
+      const { selection, owner } = turn.context
+      const { query } = client.proposal(turn.view, selection, owner.Fields)
+      const summary = await api('summary', { Query: query }, request.signal, owner.ID)
+      if (!request.signal.aborted) turn.panel = { query, summary }
+    } catch (e) {
+      if (!request.signal.aborted) turn.panelError = 'No se pudo generar el panel. ' + e.message
+    } finally {
+      delete turn.loadingPanel
+      refreshButton()
+    }
   }
   function answers() {
-    $('#answers').innerHTML = historyAI.length
+    log.innerHTML = historyAI.length || pending
       ? ''
-      : '<div class="chat-info"><h3>Consulta la selección actual</h3><p>Antes de enviar verás la pregunta, el historial y los agregados, que pueden incluir IP. No se adjuntan registros raw ni notas.</p><button id="example">Crear un panel por destino y acción</button></div>'
+      : '<div class="chat-info"><h3>Consulta la selección actual</h3><button id="example">Crear un panel por destino y acción</button></div>'
     if ($('#example'))
       $('#example').onclick = () => {
         $('#question').value =
           'Crea un panel con un gráfico por acción y otro por IP de destino sin filtros.'
+        draft.oninput()
         $('#question').focus()
       }
-    for (const turn of historyAI.slice().reverse()) {
+    for (const [index, turn] of historyAI.entries()) {
       const box = document.createElement('div')
       box.className = 'stack'
-      box.innerHTML = `<strong class="break">${esc(turn.question)}</strong><pre>${esc(turn.answer)}</pre><small>${turn.metrics}</small>`
+      box.innerHTML = client.chat_turn(turn.question, turn.context.tabName, turn.answer, turn.warning, turn.metrics)
       if (turn.view) {
-        box.insertAdjacentHTML(
-          'beforeend',
-          `<details><summary>Vista propuesta</summary><pre>${esc(JSON.stringify(turn.view, null, 2))}</pre></details>
-          <div class="actions"><button>Aplicar vista propuesta</button>${turn.undo ? `<button data-undo-tab="${esc(turn.undo.context.tab)}" ${turn.undo.context.tab !== v.ActiveTab ? 'disabled' : ''}>Deshacer vista propuesta</button>` : ''}</div>`,
-        )
-        const [apply, undo] = box.querySelectorAll('button')
+        box.insertAdjacentHTML('beforeend', client.proposal_card(turn.view, index, turn.undo?.context.tab, v.ActiveTab))
+        const [show, apply, undo] = box.querySelectorAll('button')
+        panelButton(turn, show)
         apply.onclick = () => reviewProposal(turn, answers)
         if (undo) undo.onclick = () => undoProposal(turn, answers)
       }
-      $('#answers').append(box)
+      log.append(box)
     }
+    if (pending) {
+      log.insertAdjacentHTML('beforeend', client.chat_turn(pending.question, pending.tabName))
+    }
+    log.scrollTop = log.scrollHeight
   }
   answers()
   $('#forget').onclick = () => {
-    historyAI = []
+    clearConversation()
+    pending = undefined
+    updateChatControls()
+    feedback.textContent = ''
+    label.textContent = 'Enviar'
     answers()
   }
-  $('#preview').onclick = async () => {
+  compose.onsubmit = async (e) => {
+    e.preventDefault()
+    const send = $('#sendChat')
+    const { endpoint, model } = aiDefaults()
+    const question = draft.value.trim()
+    if (send.disabled || !question) return
+    if (document.activeElement === send) draft.focus()
     const AI = {
-      model: $('#model').value,
-      endpoint: $('#endpoint').value.trim(),
-      question: $('#question').value,
-      history: historyAI.slice(-3).map(({ question, answer }) => ({ question, answer })),
+      direct: true, model, endpoint, question, key: aiKey(endpoint),
+      history: client.ai_history(historyAI),
     }
-    const key = $('#key').value
-    const context = proposalContext(), turns = historyAI, log = $('#answers')
-    const active = () => c?.ID === context.owner.ID && historyAI === turns && $('#answers') === log
-    const canSend = () => active() && sameProposalContext(context)
+    const context = proposalContext(), turns = historyAI, submitted = draft.value
+    const request = (chatRequest = new AbortController())
+    const active = () => !request.signal.aborted && c?.ID === context.owner.ID && historyAI === turns && log.isConnected
     const Query = { Filter: context.selection.Filter }
-    const previewSignal = loading('Preparando agregados locales…')
-    let res
+    draft.value = ''
+    pending = { question, tabName: context.tabName }
+    feedback.textContent = ''
+    label.textContent = 'Enviar'
+    updateChatControls()
+    answers()
     try {
-      res = await api('ai', { Query, AI }, previewSignal, context.owner.ID)
+      const result = await api('ai', { Query, AI }, request.signal, context.owner.ID)
+      if (!active()) return
+      recordInference(AI)
+      const metrics = client.ai_metrics(result.inputtokens, result.outputtokens)
+      const turn = { question, answer: result.answer, view: result.view, warning: result.warning, metrics, context }
+      historyAI.push(turn)
+      pending = undefined
+      if (turn.view) generatePanel(turn)
+    } catch (e) {
+      if (active()) {
+        feedback.textContent = e instanceof SyntaxError ? 'El servidor devolvió una respuesta incompleta.' :
+          e instanceof TypeError ? 'No se pudo contactar con LogAnalysis.' : e.message
+      }
     } finally {
-      if (busy.signal === previewSignal) processing.close()
-    }
-    if (!canSend()) return
-    dialog(
-      'Revisión del envío',
-      aiReview(AI.endpoint, res),
-      'wide',
-    )
-    $('#send').onclick = async () => {
-      modal.close()
-      if (!canSend()) return toast('La selección ha cambiado. Revisa el envío de nuevo.')
-      const sendSignal = loading('Consultando al modelo…')
-      try {
-        const result = await api(
-          'ai',
-          { Query, AI: { ...AI, key, confirm: res.digest } },
-          sendSignal,
-          context.owner.ID,
-        )
-        if (!active()) return
-        const metrics =
-          result.inputtokens || result.outputtokens
-            ? num(result.inputtokens) + ' tokens de entrada · ' + num(result.outputtokens) + ' de salida'
-            : 'Consumo no informado por el proveedor'
-        historyAI.push({ question: AI.question, answer: result.answer, view: result.view, metrics, context })
-        if (canSend() && $('#question').value === AI.question) {
-          $('#question').value = ''
-          $('.connection').open = false
+      if (chatRequest === request) {
+        if (pending) {
+          if (!draft.value) draft.value = submitted
+          if (draft.value === submitted) label.textContent = 'Reintentar'
+          else feedback.textContent += ' Pregunta sin respuesta · ' + question
         }
+        pending = undefined
+        chatRequest = undefined
+        updateChatControls()
         answers()
-        $('#answers').scrollTop = 0
-      } finally {
-        if (busy.signal === sendSignal) processing.close()
       }
     }
   }
@@ -1897,13 +1842,14 @@ function showMarks() {
 }
 function chatContext() {
   if (!$('#scope')) return
+  updateChatControls()
   $$('#chat [data-undo-tab]').forEach((button) => (button.disabled = button.dataset.undoTab !== v.ActiveTab))
   const f = v.Filter
-  const n = [f.Text, f.Source, f.Rule, f.From || f.To, f.Marked, ...Object.keys(f.Equals)].filter(
+  const n = [f.Text, f.Source, f.Rule, f.From || f.To, f.Marked, f.Session, ...advancedLabels(f), ...Object.keys(f.Equals)].filter(
     Boolean,
   ).length
   $('#scope').textContent =
-    c.Name + ' · ' + (n ? n + ' filtro' + (n === 1 ? '' : 's') + ' en uso' : num(c.Total) + ' eventos') +
+    c.Name + ' · ' + activeTab().Name + ' · ' + (n ? n + ' filtro' + (n === 1 ? '' : 's') + ' en uso' : num(c.Total) + ' eventos') +
     (f.Rule ? ' · ' + f.Rule + ruleCredit() : '')
 }
 function syncPanels() {
@@ -1936,8 +1882,8 @@ function setChat(open) {
   syncPanels()
   if (open) {
     chatContext()
-    if (!$('#model').value) $('#model').focus()
-    else $('#question').focus()
+    $('#answers').scrollTop = $('#answers').scrollHeight
+    $('#question').focus()
   } else if (c) $('#toggleChat').focus()
 }
 function closePanels() {
@@ -1977,6 +1923,7 @@ function openSettings() {
           <span id="aiDiscoveryStatus" role="status" class="muted"></span>
         </div>
         <label>Modelo<input id="aiModel" required maxlength="160" value="${esc(model)}" placeholder="Nombre exacto del modelo"></label>
+        <small id="lastInference" role="status"></small>
         <label>Clave de API (opcional)<input id="aiKey" type="password" maxlength="4096" autocomplete="off" aria-describedby="aiKeyHelp"></label>
         <small id="aiKeyHelp">La clave permanece en memoria hasta que recargues o cierres esta pestaña.</small>
         <div class="actions"><button id="saveAI" class="primary">Guardar conexión</button><button type="button" id="resetAI">Restablecer</button></div>
@@ -2025,16 +1972,13 @@ function openSettings() {
     discover(350)
   }
   form.oninput = () => { status.textContent = feedback.textContent = '' }
-  function applyDefaults() {
+  function applyDefaults(previousEndpoint) {
     const { endpoint, model } = aiDefaults()
     url.value = endpoint
     name.value = model
     secret.value = aiKey(endpoint)
-    if (!$('#endpoint')) return
-    if ($('#endpoint').value.trim() !== endpoint) $('#forget').click()
-    $('#endpoint').value = endpoint
-    $('#model').value = model
-    $('#key').value = secret.value
+    if (previousEndpoint !== endpoint) $('#forget')?.click()
+    updateChatControls()
   }
   form.onsubmit = async (e) => {
     e.preventDefault()
@@ -2050,10 +1994,11 @@ function openSettings() {
     try {
       await api('ai-settings', { AI: { endpoint, model } })
       if (!modal.open || !form.isConnected || [url.value, name.value, secret.value].some((value, i) => value !== values[i])) return
+      const previousEndpoint = aiDefaults().endpoint
       localStorage.setItem('ai-settings', JSON.stringify({ endpoint: catalog.Endpoint ? '' : endpoint, model }))
       aiCredential = key ? { endpoint, key } : undefined
-      applyDefaults()
-      status.textContent = 'Conexión guardada.'
+      applyDefaults(previousEndpoint)
+      status.textContent = 'Conexión guardada. El guardado valida los campos sin enviar una consulta al modelo.'
     } catch (e) {
       if (modal.open && form.isConnected) feedback.textContent = e.message
     } finally {
@@ -2061,9 +2006,10 @@ function openSettings() {
     }
   }
   reset.onclick = () => {
+    const previousEndpoint = aiDefaults().endpoint
     localStorage.removeItem('ai-settings')
     aiCredential = undefined
-    applyDefaults()
+    applyDefaults(previousEndpoint)
     discover()
     feedback.textContent = ''
     status.textContent = 'Conexión restablecida.'
@@ -2074,7 +2020,7 @@ $('#keys').onclick = () => {
   if (narrow.matches) setMenu(false)
   dialog(
     'Atajos de teclado',
-    '<div class="detail"><kbd>Alt + B</kbd>Mostrar u ocultar el menú</div><div class="detail"><kbd>Alt + I</kbd>Abrir o cerrar el asistente</div><div class="detail"><kbd>Alt + G</kbd>Ver eventos relevantes</div><div class="detail"><kbd>Ctrl + Intro</kbd>Revisar la pregunta</div><div class="detail"><kbd>Esc</kbd>Cerrar el panel superpuesto o el chat</div>',
+    '<div class="detail"><kbd>Alt + B</kbd>Mostrar u ocultar el menú</div><div class="detail"><kbd>Alt + I</kbd>Abrir o cerrar el asistente</div><div class="detail"><kbd>Alt + G</kbd>Ver eventos relevantes</div><div class="detail"><kbd>Ctrl + Intro</kbd>Enviar la pregunta</div><div class="detail"><kbd>Esc</kbd>Cerrar el panel superpuesto o el chat</div>',
   )
 }
 document.addEventListener('keydown', (e) => {
@@ -2091,7 +2037,7 @@ document.addEventListener('keydown', (e) => {
       closePanels()
       showMarks()
     },
-  }[e.code]
+  }[e.code || ('Key' + e.key.toUpperCase())]
   if (action) {
     e.preventDefault()
     action()

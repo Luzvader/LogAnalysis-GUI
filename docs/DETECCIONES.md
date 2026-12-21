@@ -76,7 +76,20 @@ detection:
 
 ## Validación reproducible
 
-Los 14 YAML pasaron el [esquema oficial de detecciones](https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/json-schema/sigma-detection-rule-schema.json) con jsonschema 4.26.0 y se analizaron por separado con [pySigma](https://github.com/SigmaHQ/pySigma) 2.5.0. Las [pruebas de SigmaHQ](../internal/rules/public_sigma_test.go) cruzan 48 eventos con las nueve adaptaciones, con 22 positivos y 410 negativos. Las [pruebas de YARA](../internal/rules/public_yara_test.go) cruzan 15 eventos con las cinco reglas. YARA 4.5.4 y el motor de LogAnalysis coincidieron en los 9 positivos y los 66 negativos. La aplicación no necesita Python.
+Desde la raíz del proyecto, con los [requisitos de compilación](INSTALACION.md), ejecuta las pruebas sintéticas del motor en Rust.
+
+```sh
+cargo test --locked --lib analysis::rules::
+cargo test --locked --lib analysis::sigma::
+```
+
+La [biblioteca y el evaluador](../src/analysis/rules.rs) compilan las 20 plantillas, comprueban su autoría y verifican los límites de YARA. La prueba `matches_survive_failed_replacement` escribe un caso temporal y comprueba que un error durante la evaluación mantiene las coincidencias anteriores. Las [pruebas de Sigma](../src/analysis/sigma.rs) distinguen los campos ausentes de los vacíos y cubren modificadores, condiciones y documentos inválidos. La [prueba de navegador](../tests/ui.cjs) recorre la demo y ejecuta detecciones desde el editor.
+
+## Resultados históricos anteriores a la migración
+
+Las cifras siguientes corresponden a comprobaciones de la versión anterior. Para comparar motores, repite el análisis con los mismos registros y revisiones de las reglas. Las pruebas de Cargo anteriores usan datos sintéticos y no descargan los conjuntos externos.
+
+Los 14 YAML pasaron el [esquema oficial de detecciones](https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/json-schema/sigma-detection-rule-schema.json) con jsonschema 4.26.0 y se analizaron por separado con [pySigma](https://github.com/SigmaHQ/pySigma) 2.5.0. Se cruzaron 48 eventos con las nueve adaptaciones de SigmaHQ, con 22 positivos y 410 negativos. Se cruzaron 15 eventos con las cinco reglas YARA. YARA 4.5.4 y el motor de LogAnalysis coincidieron en los 9 positivos y los 66 negativos. La aplicación no necesita Python.
 
 | Plantilla | [UCI](https://archive.ics.uci.edu/dataset/542/internet+firewall+data) · 65 532 eventos | [Muestras de Elastic](../internal/firewall/README.md) · 1448 eventos |
 |---|---:|---:|
@@ -91,17 +104,11 @@ Los 14 YAML pasaron el [esquema oficial de detecciones](https://github.com/Sigma
 
 Los resultados pueden solaparse. En UCI hubo 14 987 acciones `deny` y 12 851 `drop`. Aunque 237 eventos aceptados tenían uno de los puertos de acceso remoto de la plantilla, el CSV carece de protocolo. En las 17 muestras de Elastic se contrastaron los identificadores devueltos por la API con filtros independientes sobre los campos extraídos y el raw. Estas comprobaciones miden coincidencias, sin evaluar la tasa de incidentes reales.
 
-Como control adicional se probaron ocho originales de [SigmaHQ](https://github.com/SigmaHQ/sigma/tree/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network). Solo estas pruebas opcionales necesitan los YAML originales por separado.
+Como control adicional se probaron ocho originales de [SigmaHQ](https://github.com/SigmaHQ/sigma/tree/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network). Este control utilizó los YAML originales por separado.
 
 - Siete reglas de [FortiGate](https://github.com/SigmaHQ/sigma/tree/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/fortinet/fortigate), de Marco Pedrinazzi (@pedrinazziM, InTheCyber).
 - [Cleartext Protocol Usage](https://github.com/SigmaHQ/sigma/blob/9860d0e7c7dff5cb1bc465b3fb4f0c9a781a1072/rules/network/firewall/net_firewall_cleartext_protocols.yml), de Alexandr Yampolskyi, SOC Prime y Tim Shelton.
 
 Cada YAML se probó con los mismos 15 registros sintéticos. Las 120 comparaciones dieron las nueve coincidencias y 111 descartes previstos. En las muestras de Elastic, la regla de protocolos obtuvo cinco coincidencias y las de configuración de FortiGate ninguna. Ese resultado depende del tipo de evento y de los campos disponibles.
 
-Desde la raíz, ejecuta las [pruebas locales](../internal/localrules/localrules_test.go) y la [prueba de SigmaHQ](../internal/rules/sigmahq_test.go).
-
-```sh
-go test -count=1 -v ./internal/localrules ./internal/rules
-```
-
-Para activar las comprobaciones opcionales, define `LOGANALYSIS_UCI` con la ruta al [ZIP de UCI](https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip) y `LOGANALYSIS_SIGMAHQ` con una carpeta que contenga los ocho archivos `.yml` originales de los enlaces anteriores, sin cambiar nombres ni finales de línea. Las pruebas verifican los hashes. Sin esas variables se omiten los conjuntos externos y las pruebas sintéticas siguen activas.
+El control histórico utilizó el [ZIP de UCI](https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip) y verificó las huellas de los YAML originales. Las variables `LOGANALYSIS_UCI` y `LOGANALYSIS_SIGMAHQ` pertenecían a aquella batería de pruebas.

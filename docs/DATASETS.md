@@ -1,6 +1,6 @@
 # Datos públicos para verificar la ingesta
 
-La segunda ronda incorporó **6 293 733 eventos** de cuatro procedencias. Los originales se mantuvieron fuera del repositorio. La prueba usa un caso temporal por archivo y coteja el SHA-256 antes de validar resultados. No requiere proveedor de IA.
+El ensayo histórico de la [versión 0.2](VERIFICACION.md) incorporó **6 293 733 eventos** de cuatro procedencias. Los originales se mantuvieron fuera del repositorio. Se usó un caso temporal por archivo y se cotejó el SHA-256 antes de validar resultados. No se utilizó un proveedor de IA.
 
 | Procedencia | Eventos | Comprobación destacada |
 |---|---:|---|
@@ -9,7 +9,7 @@ La segunda ronda incorporó **6 293 733 eventos** de cuatro procedencias. Los or
 | CrowdSec · Registros de laboratorio | 67 | 53 de Netfilter, 10 de Proxmox y 4 de pfSense |
 | Cyber Czech · Syslog del ejercicio de defensa | 6 083 409 | 11 323 eventos de `sshd` y severidad 3 |
 
-La primera ronda incluye [Internet Firewall Data de UCI](VERIFICACION.md) y [17 muestras de Elastic](../internal/firewall/README.md). Cada fuente cubre una parte distinta del flujo de trabajo.
+La versión 0.1 se verificó con [Internet Firewall Data de UCI](VERIFICACION.md) y [17 muestras de Elastic](../internal/firewall/README.md). Cada fuente cubre una parte distinta del flujo de trabajo.
 
 ## Qué se comprobó
 
@@ -30,7 +30,7 @@ Se contrastaron por HTTP las 210 257 filas de ambos CSV con una lectura independ
 
 ## Reproducción
 
-Descarga los seis primeros archivos con sus nombres originales en una carpeta fuera del repositorio. La última prueba utiliza el miembro comprimido `data.json.gz` del archivo de Cyber Czech. La aplicación admite directamente el GZip interno. El contenedor TAR requiere extraer ese miembro primero.
+Descarga los seis primeros archivos con sus nombres originales en una carpeta fuera del repositorio. El ensayo de Cyber Czech utiliza el miembro comprimido `data.json.gz` del archivo de Cyber Czech. La aplicación admite directamente el GZip interno. El contenedor TAR requiere extraer ese miembro primero.
 
 | Archivo | SHA-256 |
 |---|---|
@@ -43,16 +43,21 @@ Descarga los seis primeros archivos con sus nombres originales en una carpeta fu
 | [cz.muni.csirt.SyslogEntry.tgz](https://zenodo.org/records/3746129/files/cz.muni.csirt.SyslogEntry.tgz?download=1) | `864102f084e49b91d7c568d8c0191279d348fa2dcd2ce408407e60be277d2df9` |
 | `cz.muni.csirt.SyslogEntry/data.json.gz` | `761ffa831d85a59ded945cc7e31b65b887c5f75e7fdaa858ef63358500a536e6` |
 
-Ejecuta desde la raíz en una terminal compatible con POSIX. Cada variable activa una prueba independiente. Sin las variables se omiten las pruebas externas y continúan las regresiones sintéticas.
+Contrasta las huellas SHA-256 de los seis archivos antes de importarlos. Para Cyber Czech, abre una terminal en la carpeta de las descargas, extrae el miembro indicado y comprueba también su huella de la última fila.
 
 ```sh
-export LOGANALYSIS_DATASETS=/ruta/privada/muestras
-go test ./internal/cases -count=1 -run '^TestPublicDatasets$' -v
-
-tar -xzf "$LOGANALYSIS_DATASETS/cz.muni.csirt.SyslogEntry.tgz" \
-    -C "$LOGANALYSIS_DATASETS" cz.muni.csirt.SyslogEntry/data.json.gz
-export LOGANALYSIS_CYBER_CZECH="$LOGANALYSIS_DATASETS/cz.muni.csirt.SyslogEntry/data.json.gz"
-go test ./internal/cases -count=1 -run '^TestCyberCzech$' -v -timeout=10m
+tar -xzf cz.muni.csirt.SyslogEntry.tgz cz.muni.csirt.SyslogEntry/data.json.gz
 ```
 
-En PowerShell establece las variables con `$env:LOGANALYSIS_DATASETS` y `$env:LOGANALYSIS_CYBER_CZECH` y ejecuta los mismos comandos de Go. Las [pruebas](../internal/cases/datasets_test.go) no hacen descargas ni remiten registros a la IA.
+En una instancia con una carpeta de casos vacía, crea un [caso de prueba](CASOS.md) por archivo. Para Cyber Czech carga únicamente `cz.muni.csirt.SyslogEntry/data.json.gz`. Comprueba en **Fuentes** el número de eventos y la huella, y aplica en el explorador los filtros de la tabla inicial. Suma las tres muestras de CrowdSec para comparar sus 67 registros. Este contraste es manual. Conserva los resultados de la versión actual separados de las mediciones de 0.2.
+
+## Pruebas automatizadas en Rust
+
+Las [pruebas de lectura](../src/firewall/tests.rs) utilizan muestras sintéticas del repositorio. La [prueba opcional de UCI](../tests/uci.rs) comprueba el SHA-256 del [ZIP de Internet Firewall Data](VERIFICACION.md#internet-firewall-data), las 65 532 filas y los recuentos de acciones, puertos, bytes y reglas. Define `LOGANALYSIS_UCI` con la ruta al ZIP y ejecuta desde la raíz con los [requisitos de compilación](INSTALACION.md#ejecutar-desde-el-código-fuente).
+
+```sh
+cargo test --locked --lib firewall::tests
+cargo test --locked --release --test uci -- --ignored
+```
+
+El segundo comando necesita la muestra de UCI. La [batería general](development/testing.md) deja esa prueba omitida de forma predeterminada.

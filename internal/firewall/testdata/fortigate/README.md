@@ -10,7 +10,7 @@ Las muestras representan un laboratorio ficticio con direcciones IPv4 e IPv6 res
 `TestFortiGateDataset` comprueba la cantidad de eventos, la línea física, el fabricante, los valores esperados y la diferencia entre campos vacíos y ausentes. Una fecha y hora completas conservan su zona declarada. Cuando falta una parte, `eventtime` permite reconstruir el instante si está disponible. Sin fecha ni hora ni otro reloj, se conserva la ausencia de marca temporal.
 
 ```sh
-go test ./internal/firewall -run '^TestFortiGateDataset$' -v
+cargo test --locked --lib firewall::tests::fortigate_native_and_csv
 ```
 
 El conjunto cubre familias representativas. Los modelos, versiones y exportadores pueden variar en los campos publicados.

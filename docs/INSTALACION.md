@@ -1,32 +1,44 @@
 # Instalación y acceso web
 
-[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Configurar la IA](#configurar-la-ia) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](CASOS.md)
+**LogAnalysis v0.6.0** se distribuye para Windows x64. El ZIP incluye esta guía, el README y el catálogo de retos. Las demás guías y el código están en la [documentación completa de esta versión](https://github.com/Luzvader/LogAnalysis-GUI/tree/v0.6.0#documentación).
+
+[Inicio](../README.md) · [Paquete portable](#usar-un-paquete-portable) · [Configurar la IA](#configurar-la-ia) · [Código fuente](#ejecutar-desde-el-código-fuente) · [Servidor sin escritorio](#servidor-sin-escritorio) · [Guía de investigación](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/CASOS.md)
 
 ## Requisitos
 
-- **Paquete portable.** Usa un navegador actualizado en el equipo desde el que accedes a LogAnalysis. El ZIP incluye la aplicación, su interfaz web y RTK. Go y Git solo intervienen al trabajar desde el código fuente. La IA es opcional y, si la activas, necesita un proveedor compatible. Consulta la [guía del asistente](../internal/assistant/README.md).
-- **Código fuente.** Usa Go 1.27.5 según [`go.mod`](../go.mod), Git si clonas el repositorio y conexión a Internet para descargar el código y los módulos la primera vez. Las dependencias se descargan con Go. SQLite y la interfaz web vienen integrados en la aplicación.
-- **Disco y memoria.** Usa una carpeta con permisos de escritura y deja espacio para los originales, el índice, los archivos temporales y las copias que exportes. El consumo depende del volumen y los formatos de los registros. Consulta los [límites por caso](LIMITES.md) y las [mediciones de referencia](VERIFICACION.md#ingesta-y-detecciones-sobre-20-gib).
+- **Paquete portable.** Usa un navegador actualizado con WebAssembly. El ZIP incluye la aplicación, la interfaz y RTK. Ambos ejecutables requieren las bibliotecas de Visual C++ x64. Si Windows indica que falta `VCRUNTIME140.dll`, instala o repara [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170). La IA es opcional y requiere un proveedor compatible. Consulta la [guía del asistente](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/internal/assistant/README.md).
+- **Código fuente.** Usa Rust estable con Cargo y rustup, el destino `wasm32-unknown-unknown` y un compilador C para SQLite y las dependencias nativas. La primera compilación necesita conexión. Los archivos [Cargo.lock](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/Cargo.lock) y [client/Cargo.lock](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/client/Cargo.lock) fijan las dependencias.
+- **Disco y memoria.** Usa una carpeta con permisos de escritura y deja espacio para los originales, el índice, los archivos temporales y las copias que exportes. El consumo depende del volumen y los formatos de los registros. Consulta los [límites por caso](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/LIMITES.md) y las [mediciones con Rust](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/performance.md).
 
 ### Sistemas y arquitecturas
 
-Los mínimos de sistema de la tabla corresponden a Go 1.27. Los destinos de los ZIP son los que genera el empaquetador del proyecto. Consulta los [requisitos de Go](https://go.dev/wiki/MinimumRequirements) y la [matriz de empaquetado](../.github/workflows/ci.yml).
+El [flujo de CI](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/.github/workflows/ci.yml) comprueba el código en Windows, Linux y macOS. El único ZIP de la publicación v0.6.0 es el de Windows x64. El empaquetador conserva los demás destinos para compilación local en el sistema correspondiente. Consulta las [pruebas](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/testing.md).
 
-| Sistema | Arquitectura | ZIP | Mínimo de Go |
-| --- | --- | --- | --- |
-| Windows | x64 (`amd64`, Intel o AMD) | `LogAnalysis-windows-amd64.zip` | Windows 10 o Windows Server 2016 |
-| Linux | x64 (`x86_64` o `amd64`) | `LogAnalysis-linux-amd64.zip` | Kernel 3.2 o posterior |
-| Linux | ARM64 (`aarch64` o `arm64`) | `LogAnalysis-linux-arm64.zip` | Kernel con soporte para AArch64 |
-| macOS | Intel (`x86_64` o `amd64`) | `LogAnalysis-darwin-amd64.zip` | macOS 13 Ventura |
-| macOS | Apple Silicon (`arm64`) | `LogAnalysis-darwin-arm64.zip` | macOS 13 Ventura |
+| Sistema | Arquitectura | Nombre al generar el paquete localmente |
+| --- | --- | --- |
+| Windows | x64 | `LogAnalysis-windows-amd64.zip` |
+| Linux | x64 | `LogAnalysis-linux-amd64.zip` |
+| Linux | ARM64 | `LogAnalysis-linux-arm64.zip` |
+| macOS | Intel | `LogAnalysis-darwin-amd64.zip` |
+| macOS | Apple Silicon | `LogAnalysis-darwin-arm64.zip` |
 
 En Windows, consulta **Configuración → Sistema → Acerca de → Tipo de sistema**. En Linux, ejecuta `uname -m`. En macOS, **Acerca de este Mac** indica si el equipo tiene chip Apple o procesador Intel.
 
 ## Usar un paquete portable
 
-Busca el ZIP de tu sistema y arquitectura en [GitHub Releases](https://github.com/Luzvader/LogAnalysis-GUI/releases). Si la página todavía no tiene binarios, puedes [ejecutar la aplicación desde el código fuente](#ejecutar-desde-el-código-fuente) o [generar un ZIP](#generar-un-zip-portable).
+Descarga `LogAnalysis-windows-amd64.zip` y `SHA256SUMS.txt` de la [publicación v0.6.0](https://github.com/Luzvader/LogAnalysis-GUI/releases/tag/v0.6.0) a la misma carpeta. Desde PowerShell en esa carpeta, comprueba los bytes antes de extraerlos.
 
-1. Extrae el ZIP completo en una carpeta y conserva todos sus archivos juntos.
+```powershell
+$zip = 'LogAnalysis-windows-amd64.zip'
+$esperado = (Get-Content -LiteralPath SHA256SUMS.txt -Raw).Trim()
+if ($esperado -ne "$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)  $zip") {
+    throw 'La suma no coincide. Vuelve a descargar ambos archivos.'
+}
+```
+
+**Al actualizar**, cierra la instancia anterior y copia la carpeta completa de casos a otra ubicación privada. El índice SQLite puede actualizarse al abrir un caso. Conserva una copia intacta y prueba con otra mediante `-data`. También puedes importar un ZIP creado con la versión anterior en una carpeta vacía. Los paquetes ZIP de casos son independientes del ZIP de la aplicación.
+
+1. Extrae el ZIP completo en una carpeta nueva y conserva todos sus archivos juntos.
 2. En **Windows**, abre `LogAnalysis.exe` o ejecuta `.\LogAnalysis.exe` desde PowerShell en esa carpeta. En **Linux y macOS**, abre una terminal en la carpeta extraída y ejecuta `./LogAnalysis`. Si la extracción quitó el permiso de ejecución, restáuralo con `chmod u+x ./LogAnalysis ./rtk` y vuelve a arrancar.
 3. Si el navegador no se abre, copia la URL privada completa que muestra la consola, incluido el fragmento después de `#`. La consola también muestra la carpeta en la que se guardan los casos. Pulsa **Ctrl+C** para detener la aplicación.
 
@@ -36,63 +48,42 @@ El modelo local recomendado es **Gemma 3 12B** (`gemma3:12b`). Su descarga en Ol
 
 1. Instala y arranca [Ollama](https://ollama.com/download) en el equipo donde se ejecuta LogAnalysis. Descarga el modelo con `ollama pull gemma3:12b`.
 2. En LogAnalysis, abre **Configuración → Conexión de IA**. Para Ollama, usa `http://127.0.0.1:11434/v1/chat/completions`. Selecciona `gemma3:12b` en **Modelos detectados** y pulsa **Guardar conexión**. Si acabas de descargarlo, pulsa **Actualizar modelos locales**.
-3. Abre **Asistente IA** o **Explicar selección** y revisa el contenido antes de confirmar el primer envío.
+3. Abre **Asistente IA**, escribe una pregunta y pulsa **Enviar**. En **Explicar selección**, revisa el contenido antes de confirmar.
 
 También puedes usar un proveedor local que publique un catálogo compatible, como LM Studio o llama.cpp. Introduce la URL de Chat Completions de ese servidor. Para una API externa, introduce la URL HTTPS completa y escribe el identificador exacto del modelo y la clave si se requiere.
 
 ## Ejecutar desde el código fuente
 
-### Instalar Go y Git en Windows
+Instala [Rust con rustup](https://rustup.rs/) y las herramientas nativas correspondientes. Si vas a clonar el repositorio instala también [Git](https://git-scm.com/downloads).
 
-1. Descarga `go1.27.5.windows-amd64.msi` desde [las descargas oficiales de Go](https://go.dev/dl/#go1.27.5). Abre el instalador y sigue sus pasos.
-2. Si te falta Git, ejecuta el instalador oficial de [Git para Windows](https://git-scm.com/install/windows) y conserva la opción que permite usar `git` desde la terminal.
-3. Cierra y vuelve a abrir PowerShell. Ejecuta `go version` y `git --version`.
-
-### Instalar Go y Git en Linux
-
-1. Descarga `go1.27.5.linux-amd64.tar.gz` para x64 o `go1.27.5.linux-arm64.tar.gz` para ARM64 desde [las descargas oficiales de Go](https://go.dev/dl/#go1.27.5).
-2. Extrae Go en tu carpeta de usuario. El ejemplo usa x64 y la carpeta `Downloads`. Ajusta el nombre del archivo y su ruta según la descarga.
-
-   ```sh
-   mkdir -p "$HOME/.local/opt/go1.27.5"
-   tar -xzf "$HOME/Downloads/go1.27.5.linux-amd64.tar.gz" -C "$HOME/.local/opt/go1.27.5"
-   export PATH="$HOME/.local/opt/go1.27.5/go/bin:$PATH"
-   ```
-
-   Para conservar el cambio en futuras terminales, añade la línea `export PATH=…` del ejemplo a `~/.bashrc` si usas Bash o a `~/.zshrc` si usas Zsh.
-
-3. Si te falta Git, en Debian o Ubuntu ejecuta `sudo apt update` y luego `sudo apt install git`. En Fedora ejecuta `sudo dnf install git`. Para otras distribuciones consulta [Git para Linux](https://git-scm.com/install/linux).
-4. Ejecuta `go version` y `git --version`.
-
-### Instalar Go y Git en macOS
-
-1. Descarga `go1.27.5.darwin-arm64.pkg` para Apple Silicon o `go1.27.5.darwin-amd64.pkg` para Intel desde [las descargas oficiales de Go](https://go.dev/dl/#go1.27.5). Abre el `.pkg` y completa la instalación.
-2. Si te falta Git, ejecuta `xcode-select --install` en Terminal y completa el asistente de las herramientas de línea de comandos. Consulta [Git para macOS](https://git-scm.com/install/mac).
-3. Abre otra ventana de Terminal y ejecuta `go version` y `git --version`.
+- En **Windows x64**, selecciona el entorno MSVC de Rust y las herramientas de compilación de Visual Studio con Desarrollo para el escritorio con C++ y el SDK de Windows.
+- En **Linux**, instala el compilador C, el enlazador y las cabeceras de desarrollo. En Debian o Ubuntu puedes usar `sudo apt install build-essential git`.
+- En **macOS**, instala las herramientas de línea de comandos con `xcode-select --install`.
 
 ### Descargar y arrancar
-
-Una vez que `go version` muestre `go1.27.5`, ejecuta estos comandos desde PowerShell en Windows o una terminal en Linux o macOS. Si descargaste el código como ZIP desde **Code → Download ZIP**, extráelo y ejecuta `go run .` en la carpeta que contiene `go.mod`.
 
 ```sh
 git clone https://github.com/Luzvader/LogAnalysis-GUI.git
 cd LogAnalysis-GUI
-go run .
+rustc -V
+cargo -V
+rustup target add wasm32-unknown-unknown
+cargo run --release --locked
 ```
 
-Al arrancar se muestra la URL privada de acceso y la ruta de casos. Si el puerto local `8787` ya está ocupado, ejecuta `go run . -listen 127.0.0.1:8788` o añade `-listen 127.0.0.1:8788` al comando de tu ejecutable. Para elegir otra carpeta de casos, añade `-data` seguido de una ruta con permisos de escritura.
+Si ya tienes el código, sitúate en la carpeta con [Cargo.toml](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/Cargo.toml) y empieza en `rustc -V`. El proceso compila la interfaz, el servidor y sus recursos. Node solo se utiliza en las pruebas. Si el puerto 8787 está ocupado, usa `cargo run --release --locked -- -listen 127.0.0.1:8788`.
+
+Por defecto se usa `LogAnalysis/cases` dentro de la carpeta de configuración del usuario. En Windows es `%APPDATA%`, en Linux `$XDG_CONFIG_HOME` o `~/.config`, y en macOS `~/Library/Application Support`. Al evaluar la migración emplea `-data` con otra carpeta y una copia de los casos. Un índice antiguo puede actualizarse al abrirlo. Consulta [almacenamiento y recuperación](https://github.com/Luzvader/LogAnalysis-GUI/blob/v0.6.0/docs/development/storage.md).
 
 ## Generar un ZIP portable
 
-Desde la carpeta del proyecto, ejecuta el comando del destino que necesitas. Este paso descarga los módulos y RTK OSS, verifica RTK e incluye las licencias. El ZIP se guarda en `dist/`.
+Desde la raíz, en el sistema y la arquitectura de destino, ejecuta
 
 ```sh
-go run ./cmd/package -os windows -arch amd64
-go run ./cmd/package -os linux -arch amd64
-go run ./cmd/package -os linux -arch arm64
-go run ./cmd/package -os darwin -arch amd64
-go run ./cmd/package -os darwin -arch arm64
+cargo run --release --locked --bin package
 ```
+
+El empaquetador compila el ejecutable, descarga la versión fijada de RTK OSS, comprueba los dos SHA-256 e incluye sus licencias. Guarda el ZIP y su archivo `.sha256` en `dist/rust/`. Volver a ejecutar el comando reemplaza ese paquete del mismo destino. El ejecutable de desarrollo puede trabajar sin RTK usando la representación local de los agregados.
 
 ## Servidor sin escritorio
 

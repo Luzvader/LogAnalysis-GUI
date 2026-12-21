@@ -83,6 +83,8 @@ async function run() {
   try {
     await p.goto(url)
     await wait('#demo')
+    const version = fs.readFileSync(path.join(__dirname, '../Cargo.toml'), 'utf8').match(/^version = "([^"]+)"/m)[1]
+    assert.ok((await p.locator('.local small').textContent()).startsWith('v' + version + ' ·'))
     await screenshot('start')
     await click('#settings')
     await wait('#modal h2:text-is("Configuración")')
@@ -113,6 +115,8 @@ async function run() {
     ])
     await p.selectOption('#discoveredModels', 'example')
     assert.equal(await p.inputValue('#aiModel'), 'example')
+    await wait('#aiDiscoveryStatus:has-text("Seleccionado en memoria")')
+    await wait('#lastInference:has-text("Sin confirmar")')
     await click('#saveAI')
     await p.waitForFunction(() => JSON.parse(localStorage.getItem('ai-settings'))?.model === 'example')
     assert.equal(requests, 0)
@@ -131,9 +135,41 @@ async function run() {
     await wait('#discoveredModels')
     await p.selectOption('#theme', 'dark')
     await click('#close')
+    const demoSummary = p.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/summary' && response.ok(),
+    )
     await click('#demo')
     await wait('tbody tr')
-    await wait('.bars')
+    await wait('#timeline .bars')
+    const { Start, Step, Bins } = await (await demoSummary).json()
+    const bar = (i) => p.locator(`#timeline [data-bin="${i}"]`)
+    const dragTimeline = async (from, to) => {
+      await bar(from).scrollIntoViewIfNeeded()
+      const start = await bar(from).boundingBox(), end = await bar(to).boundingBox()
+      await p.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+      await p.mouse.down()
+      await p.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 6 })
+      assert.equal(await p.locator('.filters .chip').count(), 0)
+      assert.equal(await p.locator('#timeline .bars .in-range').count(), Math.abs(from - to) + 1)
+      await p.mouse.up()
+    }
+    const checkRange = async (first, last) => {
+      const stamp = (s) => new Date(s * 1000).toISOString().slice(0, 19).replace('T', ' ')
+      const range = stamp(Start + first * Step) + ' – ' + stamp(Start + (last + 1) * Step - 1) + ' UTC'
+      const count = Bins.slice(first, last + 1).reduce((sum, events) => sum + events, 0)
+      await wait(`.filters .chip:text-is("${range}")`)
+      await wait(`#hits:text-is("${count.toLocaleString('es-ES')} ${count === 1 ? 'evento' : 'eventos'}")`)
+      await click('#clear')
+      await wait('#timeline .bars')
+    }
+    await dragTimeline(5, 9)
+    await checkRange(5, 9)
+    await dragTimeline(9, 5)
+    await checkRange(5, 9)
+    await bar(5).click()
+    await checkRange(5, 5)
+    await bar(9).press('Enter')
+    await checkRange(9, 9)
     await p.keyboard.press('Alt+b')
     assert.equal(await p.getAttribute('#toggleMenu', 'aria-expanded'), 'false')
     await click('#toggleMenu')
@@ -174,6 +210,26 @@ async function run() {
     await wait('[data-row="0"] td:text-is("101")')
     await click('#prev')
     await wait('[data-row="0"] td:text-is("1")')
+    assert(await p.locator('.event-pages').evaluate((el) =>
+      !!(el.compareDocumentPosition(document.querySelector('#timeline')) & Node.DOCUMENT_POSITION_FOLLOWING)))
+    assert((await p.locator('.events').boundingBox()).height >= 450)
+    assert(await p.locator('.events .scroll').evaluate((list) => {
+      list.scrollTop = 500
+      return list.scrollTop > 0
+    }))
+    await p.locator('#workspace').evaluate((work) => { work.scrollTop = work.scrollHeight })
+    assert(await p.locator('.event-pages').evaluate((toolbar) =>
+      toolbar.getBoundingClientRect().top >= document.querySelector('#workspace').getBoundingClientRect().top))
+    await p.selectOption('#pageSize', '25')
+    await wait('#range:text-is("1 – 25")')
+    assert.equal(await p.locator('tbody tr').count(), 25)
+    await click('#next')
+    await wait('[data-row="0"] td:text-is("26")')
+    await p.reload()
+    await wait('#range:text-is("1 – 25")')
+    assert.equal(await p.inputValue('#pageSize'), '25')
+    await p.selectOption('#pageSize', '100')
+    await wait('#range:text-is("1 – 100")')
     await click('#raw')
     await wait('td.raw')
     await click('td.raw')
@@ -270,21 +326,77 @@ async function run() {
       await screenshot('chat')
       await p.setViewportSize({ width: 1440, height: 900 })
     }
-    assert.equal(await p.inputValue('#endpoint'), endpoint)
-    assert.equal(await p.inputValue('#model'), 'example')
-    assert.equal(await p.inputValue('#key'), providerKey)
+    assert.equal(await p.locator('#chat input, #chatSettings').count(), 0)
     await p.fill('#question', 'Vista de denegaciones')
-    await p.locator('#question').press('Control+Enter')
-    await wait('#send')
-    assert.equal(requests, 0)
-    await click('#send')
+    await p.route('**/api/ai?*', (route) => route.fulfill({ status: 200, body: '' }), { times: 1 })
+    await click('#sendChat')
+    await wait('#chatError:has-text("respuesta incompleta")')
+    await wait('#sendChat:has-text("Reintentar")')
+    assert.equal(await p.inputValue('#question'), 'Vista de denegaciones')
+    assert.equal(await p.locator('#answers strong').count(), 0)
+    let releaseChat
+    const holdChat = new Promise((resolve) => { releaseChat = resolve })
+    await p.route('**/api/ai?*', async (route) => {
+      const { AI } = route.request().postDataJSON()
+      assert.equal(AI.direct, true)
+      assert.equal(AI.confirm, undefined)
+      assert.deepEqual(AI.history, [])
+      const response = await route.fetch()
+      await holdChat
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      await p.locator('#question').press('Control+Enter')
+      await wait('#chatStatus:text-is("Pensando…")')
+      await wait('#pendingTurn strong:text-is("Vista de denegaciones")')
+      assert.equal(await p.inputValue('#question'), '')
+      assert.equal(await p.isDisabled('#sendChat'), true)
+      assert.equal(await p.isVisible('#modal'), false)
+      assert.equal(await p.isVisible('#busy'), false)
+      await p.locator('#question').press('Control+Enter')
+    } finally {
+      releaseChat()
+    }
     await wait('#answers button:text-is("Aplicar vista propuesta")')
+    assert.equal(await p.locator('#answers strong').count(), 1)
+    assert.equal(await p.locator('#pendingTurn').count(), 0)
+    await wait('#answers p:has-text("Filtro · action = deny")')
+    await wait('#answers .panel-state:text-is("420 eventos en el panel")')
+    const beforePanel = await p.locator('#hits').textContent()
+    await click('#answers button:text-is("Ver panel")')
+    await wait('#panelTotals:has-text("420 eventos")')
+    await wait('#generatedPanel .rank-heading h3:text-is("action")')
+    assert.equal(await p.locator('#generatedPanel .rank span').textContent(), 'deny')
+    assert.equal(await p.locator('#generatedPanel .rank b').textContent(), '420')
+    assert.equal(await p.locator('#generatedPanel button').count(), 0)
+    await click('#close')
+    assert.equal(await p.locator('#hits').textContent(), beforePanel)
+    await click('#answers summary:text-is("Ver JSON")')
+    assert.equal(await p.locator('#answers .proposal-controls').evaluate((node) =>
+      node.getBoundingClientRect().bottom <= document.getElementById('answers').getBoundingClientRect().bottom + 1), true)
+    await click('#answers summary:text-is("Ver JSON")')
+    assert.equal(await p.locator('#chatStatus').textContent(), '')
+    assert.equal(await p.isDisabled('#sendChat'), false)
     assert.equal(requests, 1)
     assert.equal(JSON.parse(lastBody).model, 'example')
     assert.equal(lastAuthorization, 'Bearer ' + providerKey)
     await p.fill('.search input', 'selection ABA')
     await p.locator('.search input').press('Enter')
     await wait('#hits:text-is("0 eventos")')
+    await click('#answers button:text-is("Ver panel")')
+    await wait('#panelTotals:has-text("420 eventos")')
+    await click('#close')
+    await wait('#hits:text-is("0 eventos")')
+    await p.route('**/api/ai?*', (route) => {
+      assert.deepEqual(route.request().postDataJSON().AI.history, [{ question: 'Vista de denegaciones', answer: 'Prueba local' }])
+      return route.fulfill({ json: { answer: 'Selección sin resultados' } })
+    }, { times: 1 })
+    await p.fill('#question', '¿Queda algún evento?')
+    await click('#sendChat')
+    await wait('#answers pre:text-is("Selección sin resultados")')
+    assert.deepEqual(await p.locator('#answers strong').allTextContents(), ['Vista de denegaciones', '¿Queda algún evento?'])
+    assert.equal(await p.locator('#answers').evaluate((node) =>
+      node.scrollHeight - node.clientHeight - node.scrollTop < 3), true)
     await click('#clear')
     await click('#answers button:text-is("Aplicar vista propuesta")')
     await wait('#proposalRecheck')
@@ -310,6 +422,9 @@ async function run() {
     await click('#previewExplanation')
     await wait('#send')
     const firstPreview = await p.locator('#explanationPreview pre').textContent()
+    if (process.env.TEST_RTK === '1') {
+      assert.match(await p.locator('#explanationPreview small').textContent(), /· RTK ·/)
+    }
     assert.match(firstPreview, /192\.0\.2\./)
     assert.match(firstPreview, /Vista de denegaciones/)
     await p.check('#omitIPs')
@@ -355,10 +470,7 @@ async function run() {
     await wait('.chip:has-text("action = deny")')
     await wait('#hits:text-is("420 eventos")')
     await nav('ai')
-    await click('.connection summary')
-    await p.fill('#endpoint', endpoint.replace('/v1/', '/alternate/v1/'))
-    assert.equal(await p.inputValue('#key'), '')
-    await p.fill('#model', 'temporary-override')
+    await p.fill('#question', 'Borrador del caso anterior')
     await click('#hideChat')
     await nav('notes')
     await p.fill('#notes', 'Proof <script> test')
@@ -371,6 +483,7 @@ async function run() {
     await (await dl).saveAs(file)
     const initial = p.url()
     await p.setInputFiles('#restore', file)
+    await click('#confirmFiles')
     await p.waitForURL((restored) => restored.href !== initial)
     await wait('h1:text-is("Explorador")')
     await nav('board')
@@ -388,17 +501,17 @@ async function run() {
     assert.match(await p.inputValue('#code'), /signature-base/)
     await nav('ai')
     assert.equal(await p.inputValue('#question'), '')
-    assert.equal(await p.inputValue('#model'), 'example')
+    assert.equal(await p.isDisabled('#sendChat'), false)
     assert.equal(await p.locator('#answers strong').count(), 0)
-    await click('#chatSettings')
+    await click('#settings')
     await click('#resetAI')
     assert.equal(await p.evaluate(() => localStorage.getItem('ai-settings')), null)
     assert.equal(await p.inputValue('#aiEndpoint'), 'http://127.0.0.1:11434/v1/chat/completions')
     assert.equal(await p.inputValue('#aiModel'), '')
     assert.equal(await p.inputValue('#aiKey'), '')
     await click('#close')
-    assert.equal(await p.inputValue('#model'), '')
-    assert.equal(await p.inputValue('#key'), '')
+    await wait('#chatConfig:has-text("Elige un modelo en Configuración")')
+    assert.equal(await p.isDisabled('#sendChat'), true)
     await click('#hideChat')
     await nav('saved')
     await wait('#hits:text-is("2 eventos")')
@@ -453,8 +566,10 @@ async function run() {
     await wait('#drop')
     // Two dated FortiGate records and one undated row in a separate CSV.
     await p.setInputFiles('#input', path.join(__dirname, 'fixtures', 'mixed-source.zip'))
+    await click('#confirmFiles')
     await wait('#hits:text-is("3 eventos")')
-    await click('#filter')
+    await click('#filterSource')
+    assert.equal(await p.locator('#field, #from, #to').count(), 0)
     await p.selectOption('#source', { label: 'mixed-source.zip' })
     await p.selectOption('#member', 'tablas/derivada.csv')
     await click('#filterApply')
@@ -509,9 +624,12 @@ async function run() {
     await wait('#libraryCoverage:text-is("3 filas en la selección")')
     await assertDraft()
     await nav('sources')
-    await click('#filter')
+    await click('#filterSource')
     await p.selectOption('#source', { label: 'mixed-source.zip' })
     await p.selectOption('#member', 'tablas/derivada.csv')
+    await click('#filterApply')
+    await click('#filter')
+    assert.equal(await p.locator('#source, #from, #to').count(), 0)
     await p.selectOption('#field', 'action')
     await p.fill('#value', 'deny')
     await click('#filterApply')
@@ -548,6 +666,7 @@ async function run() {
     await (await tabsDownload).saveAs(tabsZip)
     const beforeRestore = p.url()
     await p.setInputFiles('#restore', tabsZip)
+    await click('#confirmFiles')
     await p.waitForURL((url) => url.href !== beforeRestore)
     await wait('[role=tab][aria-selected=true]:text-is("Análisis alternativo")')
     await wait('td.raw')
@@ -563,6 +682,7 @@ async function run() {
       mimeType: 'text/csv',
       buffer: Buffer.from(['srcip,dstip,action', ...[3, 4, 5].map((x) => `192.0.2.${x},198.51.100.2,deny`)].join('\n')),
     })
+    await click('#confirmFiles')
     await wait('#hits:text-is("6 eventos")')
     const evaluateRule = async (label, text) => {
       await nav('rules')
@@ -573,9 +693,12 @@ async function run() {
     }
     await evaluateRule('Regla previa', '192.0.2.1')
     await wait('#hits:text-is("1 evento")')
-    await click('#filter')
+    await click('#filterSource')
     await p.selectOption('#source', { label: 'mixed-source.zip' })
     await p.selectOption('#member', { label: 'exportaciones/fortigate-trafico-principal-con-un-nombre-largo-para-probar-el-selector.csv · 2' })
+    await click('#filterApply')
+    await click('#filterTime')
+    assert.equal(await p.locator('#source, #field').count(), 0)
     await p.fill('#from', '2026-02-13T04:05:06')
     await p.fill('#to', '2026-02-13T04:05:07')
     await click('#filterApply')
@@ -592,7 +715,7 @@ async function run() {
     await click('#globalMatches')
     await wait('#hits:text-is("5 eventos")')
     assert.equal(await p.locator('.chip').count(), 1)
-    await click('#filter')
+    await click('#filterSource')
     await p.selectOption('#source', { label: 'mixed-source.zip' })
     await p.selectOption('#member', 'tablas/derivada.csv')
     await click('#filterApply')
@@ -603,9 +726,129 @@ async function run() {
     await wait('.empty')
     await click('#globalMatches')
     await wait('#hits:text-is("5 eventos")')
+    await click('#home')
+    await click('#create')
+    await p.fill('#name', 'Comparación de tráfico')
+    await click('#new button')
+    await wait('#drop')
+    await p.setInputFiles('#input', [
+      {
+        name: 'forti-traffic.log',
+        mimeType: 'text/plain',
+        buffer: Buffer.from([
+          'timestamp=2026-02-13T04:05:00Z devid=FGT-QA type=traffic subtype=forward logid=0000000015 action=start srcip=192.0.2.1 dstip=198.51.100.1 bytes=50',
+          'timestamp=2026-02-13T04:05:01Z devid=FGT-QA type=traffic subtype=forward logid=0000000013 action=close srcip=192.0.2.1 dstip=198.51.100.1 sentbyte=60 rcvdbyte=40',
+          'timestamp=2026-02-13T04:05:02Z devid=FGT-QA type=traffic subtype=forward logid=0000000013 action=client-rst srcip=192.0.2.1 dstip=198.51.100.1 bytes=40',
+          'timestamp=2026-02-13T04:05:03Z devid=FGT-QA type=traffic subtype=forward logid=0000000020 action=accept srcip=192.0.2.1 dstip=198.51.100.1 bytes=800',
+          'timestamp=2026-02-13T04:05:04Z devid=FGT-QA type=traffic subtype=forward logid=0000000013 action=deny srcip=192.0.2.1 dstip=198.51.100.1 bytes=0',
+        ].join('\n')),
+      },
+      {
+        name: 'pan-traffic.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from([
+          'Generated Time,Receive Time,Serial Number,Type,Threat/Content Type,Source address,Destination address,Action,Bytes',
+          '2026-02-13T04:05:01Z,2026-02-13T04:05:01Z,PAN-QA,TRAFFIC,START,192.0.2.1,198.51.100.1,allow,70',
+          '2026-02-13T04:05:02Z,2026-02-13T04:05:02Z,PAN-QA,TRAFFIC,END,192.0.2.1,198.51.100.1,allow,160',
+          '2026-02-13T04:05:03Z,2026-02-13T04:05:03Z,PAN-QA,TRAFFIC,END,198.51.100.1,192.0.2.1,allow,30',
+        ].join('\n')),
+      },
+    ])
+    await click('#confirmFiles')
+    await wait('#hits:text-is("8 eventos")')
+    await click('#filter')
+    await p.selectOption('#sessionPhase', 'end')
+    await click('#filterApply')
+    await wait('#hits:text-is("4 eventos")')
+    await click('.traffic-panel summary')
+    await wait('[data-traffic-status]:has-text("330 bytes")')
+    assert.deepEqual(await p.locator('.traffic-results tbody tr').first().locator('td').allTextContents(), [
+      '192.0.2.1', '198.51.100.1', '300',
+    ])
+    await click('[data-traffic-pin]')
+    await click('#filter')
+    await p.selectOption('#sessionPhase', 'start')
+    await click('#filterApply')
+    await wait('#hits:text-is("2 eventos")')
+    await wait('[data-traffic-status]:has-text("Grupo B · 120 bytes")')
+    assert.deepEqual(await p.locator('.traffic-results tbody tr').first().locator('td').allTextContents(), [
+      '192.0.2.1', '198.51.100.1', '300', '120', '-180',
+    ])
+    await p.selectOption('#recordOrder', 'chronological')
+    await wait('#hits:text-is("2 eventos")')
+    // The summary and the rows arrive independently.
+    await wait('#range:text-is("1 – 2")')
+    assert.equal(await p.locator('.events tbody tr').count(), 2)
+    await wait('#saved:text-is("Guardado")')
+    await p.reload()
+    await wait('#hits:text-is("2 eventos")')
+    await wait('.chip:has-text("Sesión · Inicio")')
+    await click('#home')
+    await click('#create')
+    await p.fill('#name', 'BRUMA · Lote controlado')
+    await click('#new button')
+    await wait('#drop')
+    assert.match(await p.title(), /^BRUMA · Lote controlado · LogAnalysis · [a-z2-7]+$/)
+    const files = Array.from({ length: 7 }, (_, i) => ({
+      name: 'lote-' + i + '.log', mimeType: 'text/plain',
+      buffer: Buffer.from(i === 3 ? '' : 'devid=FGT-QA action=deny srcip=192.0.2.' + i),
+    }))
+    await p.setInputFiles('#input', files)
+    await wait('#confirmFiles')
+    assert.equal(await p.locator('.batch li').count(), 7)
+    assert.equal(await p.isVisible('#drop'), true)
+    const expectedError = (msg) => msg.includes('400')
+    const issueCount = issues.length
+    await click('#confirmFiles')
+    await wait('#dialogTitle:has-text("Resumen")')
+    assert.equal(await p.locator('.batch li').count(), 7)
+    await wait('.batch li:has-text("lote-3.log"):has-text("sin registros")')
+    assert(issues.slice(issueCount).every(expectedError))
+    issues.splice(issueCount)
+    await click('#close')
+    await wait('#importStatus:has-text("6 de 7")')
+    await wait('#hits:text-is("6 eventos")')
+    await wait('[data-row="0"] .copyRef')
+    await click('#focusRows')
+    assert.equal(await p.isVisible('.query-tools'), false)
+    await click('#foldPages')
+    assert.equal(await p.isVisible('.event-pages'), false)
+    await click('#foldPages')
+    await click('#focusRows')
+    for (const where of ['[data-row="0"]', '#notes']) {
+      if (where === '#notes') await nav('notes')
+      await p.focus(where)
+      await p.keyboard.press('Alt+i')
+      await wait('#question')
+      await p.keyboard.press('Escape')
+      await p.focus(where)
+      await p.keyboard.press('Alt+g')
+      await wait('#classFilter')
+      await nav('search')
+      await wait('[data-row="0"]')
+    }
+    await evaluateRule('Pendiente', '192.0.2.1')
+    await wait('#hits:text-is("1 evento")')
+    const dlPending = p.waitForEvent('download')
+    await click('#export')
+    const pendingPackage = await dlPending
+    assert.match(pendingPackage.suggestedFilename(), /^BRUMA · Lote controlado-[a-z2-7]+\.zip$/)
+    const archive = path.join(dir,'pending.zip')
+    await pendingPackage.saveAs(archive)
+    await p.setInputFiles('#restore',archive)
+    await click('#confirmFiles')
+    await wait('#reviewRule')
+    assert.equal(await p.locator('[data-row]').count(),0)
+    await p.reload()
+    await click('#reviewRule')
+    await wait('#scanScope:has-text("6 de 6")')
+    assert.equal(await p.inputValue('#ruleName'), 'Pendiente')
+    await click('#scan')
+    await wait('#hits:text-is("1 evento")')
+    await wait('[data-row="0"]')
     assert.deepEqual(issues, [])
     console.log(
-      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, field coverage, sidebar, settings, local model discovery, shortcuts, demo, timeline, paging, raw, detail, columns, search, charts, Sigma, YARA, detection scope, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard',
+      'UI OK: bookmarks, categories, local library, SigmaHQ, signature-base, field coverage, sidebar, settings, local model discovery, shortcuts, demo, timeline range selection, paging, raw, detail, columns, search, charts, Sigma, YARA, detection scope, AI, notes, ZIP, archive member filter, analysis tabs, mobile keyboard, traffic comparisons, session phases',
     )
   } catch (e) {
     await screenshot('failure')
@@ -622,7 +865,7 @@ async function run() {
 }
 run()
   .catch((e) => {
-    console.error(e.message)
+    console.error(e.stack || e.message)
     process.exitCode = 1
   })
   .finally(async () => {

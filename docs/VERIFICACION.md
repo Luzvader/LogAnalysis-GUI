@@ -2,9 +2,11 @@
 
 [Inicio](../README.md) · [Datos públicos](DATASETS.md) · [Pruebas de detección](DETECCIONES.md)
 
+Este historial recoge los ensayos de las versiones 0.1, 0.2 y 0.3. Para comprobar la versión actual en Rust consulta la [guía de pruebas](development/testing.md) y las [mediciones de rendimiento](development/performance.md).
+
 ## Versión 0.3
 
-El 19 de diciembre de 2026 se ejecutaron 157 pruebas y subpruebas locales de Go en ocho paquetes con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También se verificaron los módulos, el análisis estático y la sintaxis de JavaScript.
+El 19 de diciembre de 2026 se ejecutaron 157 pruebas y subpruebas locales en ocho componentes con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También se verificaron los módulos, el análisis estático y la sintaxis de JavaScript.
 
 | Servidor | Casos | Firewall | Reglas | Biblioteca local | Excel | Asistente | Empaquetador |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -22,7 +24,7 @@ Se abrió con 0.3 un caso creado con [0.2](https://github.com/Luzvader/LogAnalys
 
 ### Ingesta y detecciones sobre 20 GiB
 
-Se repitió [BenchmarkVolume](../internal/cases/volume_test.go) en Windows, con Go 1.27.5 y un Ryzen 7 5800X. Cada pasada importó 10 485 760 copias de un registro de firewall de 2048 bytes. Se comprobaron las diez últimas filas, el recuento por IP y los resultados de dos reglas sencillas. Sigma exigió una denegación al puerto 443. YARA buscó una cadena literal de denegación en el registro original. Cada regla encontró los 10 485 760 eventos y se comprobó el total de su filtro.
+Se repitió el ensayo de volumen en Windows con un Ryzen 7 5800X. Cada pasada importó 10 485 760 copias de un registro de firewall de 2048 bytes. Se comprobaron las diez últimas filas, el recuento por IP y los resultados de dos reglas sencillas. Sigma exigió una denegación al puerto 443. YARA buscó una cadena literal de denegación en el registro original. Cada regla encontró los 10 485 760 eventos y se comprobó el total de su filtro.
 
 | Pasada | Ingesta | Filtro y agrupación | Sigma | YARA |
 |---|---:|---:|---:|---:|
@@ -41,7 +43,7 @@ El tiempo mediano con el modelo ya cargado fue de 2,79 segundos. Los cuerpos de 
 
 ## Versión 0.2
 
-La suite local del 19 de diciembre de 2026 ejecutó 137 pruebas y subpruebas en ocho paquetes de Go con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También pasaron la verificación de módulos, el análisis estático y la comprobación de sintaxis de JavaScript. Cobertura de sentencias por paquete en esta ejecución.
+La suite local del 19 de diciembre de 2026 ejecutó 137 pruebas y subpruebas en ocho componentes con los conjuntos opcionales habilitados. Pasaron todas, sin omisiones. También pasaron la verificación de módulos, el análisis estático y la comprobación de sintaxis de JavaScript. Cobertura de sentencias por paquete en esta ejecución.
 
 | Servidor | Casos | Firewall | Reglas | Biblioteca local | Excel | Asistente | Empaquetador |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -49,23 +51,23 @@ La suite local del 19 de diciembre de 2026 ejecutó 137 pruebas y subpruebas en 
 
 - Se contrastaron [6 293 733 eventos adicionales](DATASETS.md), incluidos 6 083 409 mensajes syslog generales de Cyber Czech. La suma incluye tráfico de red, registros de firewall y mensajes de otros servicios.
 - Se comprobaron seis reglas locales con UCI y Elastic. Cinco son Sigma y pasaron también la validación del esquema oficial y la lectura con pySigma 2.5.0. Ocho reglas externas de SigmaHQ generaron 120 comparaciones correctas, nueve positivas y 111 negativas.
-- Las 17 muestras de Elastic conservaron las 1448 líneas. La versión anterior mostraba 922 campos distintos. Ahora hay 919 porque en una fila IPv6 de pfSense se reconocen los puertos y la longitud en lugar de tres campos numerados. Se contrastaron ambas versiones evento a evento.
+- Las 17 muestras de Elastic conservaron las 1448 líneas. La versión 0.1 mostraba 922 campos distintos. En la 0.2 se contaron 919 porque en una fila IPv6 de pfSense se reconocieron los puertos y la longitud en lugar de tres campos numerados. Se contrastaron ambas versiones evento a evento.
 - Se probó la apertura de una base real creada con el ejecutable 0.1 y la importación de su ZIP. Las notas y columnas sobrevivieron en los dos casos. Las pruebas verifican el aislamiento de las marcas y rechazan una copia con una marca reasignada.
 - El recorrido de navegador cubre los dos paneles laterales, atajos, preferencias, selección de una regla local, clasificación, recuperación tras recarga, exportación, restauración y retirada de la marca. Se utilizó un proveedor simulado y se comprobó que la nota del evento no se incorporaba al cuerpo enviado.
 - Se compilaron cinco paquetes portables y se comprobaron los ZIP y sus sumas SHA-256. Se probó el ejecutable empaquetado en Windows y se comprobó la interfaz en Edge y en Chrome sobre Linux. Quedan fuera de esta prueba los modelos comerciales y la evaluación de la calidad de sus respuestas.
 
-Para repetir todas las verificaciones de datos, configura las rutas de [las muestras nuevas](DATASETS.md) y [SigmaHQ y UCI](DETECCIONES.md). El benchmark de 20 GiB de la versión anterior se documenta debajo. No se repitió como parte de esta ronda.
+Las fichas de [muestras públicas](DATASETS.md) y [SigmaHQ y UCI](DETECCIONES.md) identifican las fuentes de estos ensayos. La prueba de 20 GiB de la versión 0.1 se documenta debajo. No se repitió en esta ronda.
 
 ## Versión 0.1
 
-Pruebas del 19 de diciembre de 2026 en Windows amd64, Ryzen 7 5800X, 32 GiB de RAM y Go 1.27.5. Se usaron directorios temporales separados, datos sintéticos y muestras públicas. Ningún archivo de laboratorio ni credencial se incluye en el repositorio.
+Pruebas del 19 de diciembre de 2026 en Windows amd64, Ryzen 7 5800X y 32 GiB de RAM. Se usaron directorios temporales separados, datos sintéticos y muestras públicas. Ningún archivo de laboratorio ni credencial se incluye en el repositorio.
 
 ## Resultado
 
 | Comprobación | Resultado |
 |---|---|
-| Go, siete paquetes, con UCI habilitado | 103 pruebas y subpruebas aprobadas, cero fallos y cero omisiones |
-| Dependencias y análisis estático | `go mod verify`, `go vet ./...` y `node --check web/app.js` correctos |
+| Siete componentes con UCI habilitado | 103 pruebas y subpruebas aprobadas, cero fallos y cero omisiones |
+| Dependencias y análisis estático | Verificación de dependencias, análisis estático y sintaxis de JavaScript correctos |
 | Navegador | Edge sin escritorio en Windows, 1440 × 900 y comprobación de desbordamiento a 390 × 844 |
 | Paquetes | Windows amd64, Linux amd64 y arm64, macOS amd64 y arm64. Se verificaron los cinco ZIP, sus CRC, contenido, permisos y SHA-256 |
 | Ejecución | Windows amd64 probado desde el ZIP final. Linux y macOS solo compilados |
@@ -77,7 +79,7 @@ La cobertura de sentencias fue 90,9 % en firewall, 90,8 % en XLSX, 90,4 % en reg
 
 ### Internet Firewall Data
 
-[UCI Machine Learning Repository, 2019](https://archive.ics.uci.edu/dataset/542/internet+firewall+data), [DOI 10.24432/C5131M](https://doi.org/10.24432/C5131M), CC BY 4.0. El [ZIP original](https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip) contiene `log2.csv`. Su SHA-256 se valida en [la prueba opcional](../internal/cases/uci_test.go).
+[UCI Machine Learning Repository, 2019](https://archive.ics.uci.edu/dataset/542/internet+firewall+data), [DOI 10.24432/C5131M](https://doi.org/10.24432/C5131M), CC BY 4.0. El [ZIP original](https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip) contiene `log2.csv`. Su SHA-256 se valida en [la prueba opcional de Rust](../tests/uci.rs).
 
 Se contrastaron las 656 páginas HTTP con un recuento independiente mediante el lector CSV de Python. Coincidieron 65 532 filas, las doce columnas originales, cuatro alias y los registros raw. Se obtuvieron 37 640 eventos `allow`, 14 987 `deny`, 12 851 `drop` y 54 `reset-both`. Los contadores suman 6 364 726 697 bytes. Al cruzar puerto de destino 445 con acción `deny` aparecen 40 filas. El conjunto carece de fechas y direcciones IP.
 
@@ -87,13 +89,13 @@ Se descargaron 17 muestras de texto de [Elastic Integrations](https://github.com
 
 La prueba HTTP con el ejecutable empaquetado reunió las 17 fuentes en el mismo caso e identificó 922 columnas diferentes. Coincidieron las 1448 líneas raw y sus números de línea. El recuento por fabricante fue de 439 Palo Alto, 282 Cisco, 225 WatchGuard, 184 SonicWall, 141 Fortinet, 76 Check Point, 50 Sophos, 31 Juniper y 20 pfSense.
 
-La primera prueba del índice dejó 368 eventos fuera del histograma. Se corrigieron cuatro variantes de hora de Cisco, Sophos y SonicWall, y se añadió `TestLabClocks`. La repetición agrupó 1421 eventos por fecha y conservó 27 sin hora completa, 24 sin año y tres sin marca temporal. Tres entradas PAN THREAT con comillas no estándar se señalan para revisión. La coincidencia del texto y el fabricante no permite inferir que todos los campos sean semánticamente correctos.
+La primera prueba del índice dejó 368 eventos fuera del histograma. Se corrigieron cuatro variantes de hora de Cisco, Sophos y SonicWall, y se añadió una prueba de fechas y horas del laboratorio. La repetición agrupó 1421 eventos por fecha y conservó 27 sin hora completa, 24 sin año y tres sin marca temporal. Tres entradas PAN THREAT con comillas no estándar se señalan para revisión. La coincidencia del texto y el fabricante no permite inferir que todos los campos sean semánticamente correctos.
 
 ## Escala y persistencia
 
-La prueba `BenchmarkVolume` genera una misma línea de 2048 bytes hasta completar 20 GiB, guarda el original y construye el índice. La primera pasada tardó 353,03 segundos. La segunda tardó 326,22 segundos (65,83 MB/s). Se verificaron 10 485 760 eventos, un filtro de igualdad y agrupación por IP en 3,30 segundos y las diez últimas filas. El cronómetro de ingesta incluye la copia local y el hash. No mide subida HTTP. Las líneas repetidas favorecen la compresión y el rendimiento. No se midieron 20 GiB de tráfico heterogéneo, búsquedas de texto libre ni reglas sobre ese volumen.
+El ensayo de la versión 0.1 repitió una línea de 2048 bytes hasta completar 20 GiB, guardó el original y construyó el índice. La primera pasada tardó 353,03 segundos. La segunda tardó 326,22 segundos (65,83 MB/s). Se verificaron 10 485 760 eventos, un filtro de igualdad y agrupación por IP en 3,30 segundos y las diez últimas filas. El cronómetro de ingesta incluye la copia local y el hash. No mide subida HTTP. Las líneas repetidas favorecen la compresión y el rendimiento. No se midieron 20 GiB de tráfico heterogéneo, búsquedas de texto libre ni reglas sobre ese volumen.
 
-Las pruebas de integración cubren dos fuentes concurrentes, 4103 eventos en 42 páginas, filtros por hora, campos vacíos y ausentes, detecciones, invalidación tras añadir fuentes, fallos de lectura, restauración bajo un identificador nuevo y rechazo de originales alterados. No se ejecutó el detector de carreras de Go.
+Las pruebas de integración cubren dos fuentes concurrentes, 4103 eventos en 42 páginas, filtros por hora, campos vacíos y ausentes, detecciones, invalidación tras añadir fuentes, fallos de lectura, restauración bajo un identificador nuevo y rechazo de originales alterados. Quedó pendiente la detección de condiciones de carrera.
 
 ## Interfaz e IA
 
@@ -101,25 +103,16 @@ El recorrido de navegador crea el caso de demostración y comprueba paginación,
 
 La prueba específica con RTK activo produjo un cuerpo de 2023 bytes, 83 menos que el mismo contexto en JSON. En una segunda prueba con tres eventos, la solicitud fue de 1156 bytes y la diferencia de 155 bytes. Son medidas de tamaño, sin inferir un ahorro de tokens o coste. No se hicieron llamadas a modelos comerciales ni se evaluó la calidad de respuestas de un modelo real.
 
-## Repetición
+## Comprobaciones actuales en Rust
 
-Desde la raíz, configura las rutas de [las muestras de laboratorio](DATASETS.md) y [SigmaHQ y UCI](DETECCIONES.md). Las pruebas que dependen de rutas ausentes se omiten.
-
-```sh
-go mod verify
-go vet ./...
-go test -count=1 -shuffle=on -cover ./...
-go test ./internal/cases -run 'Test(Archive|Timeline)'
-go test ./internal/cases -run '^$' -bench BenchmarkTimelineFilteredInterleave -benchtime=100ms
-go test ./internal/cases -run '^$' -bench Volume -benchtime=1x -timeout=40m -v
-```
-
-Las pruebas de archivos utilizan [muestras sintéticas versionadas](../internal/cases/testdata/archive/README.md). El benchmark de volumen necesita al menos 20 GiB libres, más espacio para el índice, el diario y los temporales. Selecciona un volumen apropiado para los temporales antes de lanzarlo.
-
-Para el recorrido del navegador instala `playwright-core` en un directorio de pruebas, apunta `NODE_PATH` a su carpeta `node_modules` y `BROWSER_PATH` al ejecutable de Chromium o Edge. El script inicia una instancia local en un puerto libre y la cierra al terminar.
+Desde la raíz, ejecuta las pruebas de [archivos comprimidos](../src/firewall/tests.rs), [cronología y filtros](../src/query/tests.rs) y [persistencia](../tests/storage.rs) con los [requisitos de compilación](INSTALACION.md#ejecutar-desde-el-código-fuente).
 
 ```sh
-node tests/ui.cjs /ruta/al/ejecutable/LogAnalysis
+cargo test --locked --lib firewall::tests::archive_members_and_truncation
+cargo test --locked --lib query::tests
+cargo test --locked --test storage
 ```
 
-Para exigir el binario real de RTK, usa la prueba descrita en la [guía del asistente](../internal/assistant/README.md).
+La primera prueba utiliza las [muestras sintéticas versionadas](../internal/cases/testdata/archive/README.md). El [ensayo de volumen](../tests/volume.rs) permite verificar la ingesta, la última página, el resumen y las coincidencias de Sigma y YARA. Para generar 20 GiB reserva espacio adicional para el índice, el diario y los temporales. Sigue las [instrucciones de rendimiento](development/performance.md) para seleccionar la entrada y el volumen temporal.
+
+La [guía de pruebas](development/testing.md) explica cómo verificar el navegador, exigir el uso del RTK incluido en el paquete y activar la muestra de UCI. Registra los resultados de cada versión por separado.

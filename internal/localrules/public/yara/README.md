@@ -16,4 +16,11 @@ Florian Roth (Nextron Systems) es el autor de las cuatro primeras reglas. La qui
 
 ## Comprobación
 
-Desde la raíz, ejecuta `go test -count=1 -run 'TestPublicYARAFirewall|TestYARAOneOf' ./internal/rules`. La [prueba de registros](../../../rules/public_yara_test.go) cruza las cinco reglas con 15 eventos sintéticos de más de 1 KiB. Las 9 coincidencias y 66 resultados negativos se contrastaron también con YARA 4.5.4. Las cadenas de estas reglas son literales. Consulta los [límites del motor](../../../rules/README.md#yara) para otras expresiones.
+En el [ensayo de la versión 0.3](../../../../docs/VERIFICACION.md#biblioteca-y-casos) se cruzaron las cinco reglas con 15 eventos sintéticos de más de 1 KiB. Las 9 coincidencias y los 66 resultados negativos se contrastaron también con YARA 4.5.4. Las cadenas de estas reglas son literales. Consulta los [límites del motor](../../../rules/README.md#yara) para otras expresiones.
+
+Las [pruebas actuales de Rust](../../../../src/analysis/rules.rs) comprueban la compilación, autoría y coincidencias de la biblioteca con un evento sintético. También cubren las condiciones y expresiones admitidas por el motor. Ejecuta desde la raíz con los [requisitos de compilación](../../../../docs/INSTALACION.md#ejecutar-desde-el-código-fuente).
+
+```sh
+cargo test --locked --lib analysis::rules::tests::library_rules
+cargo test --locked --lib analysis::rules::tests::checked_yara
+```

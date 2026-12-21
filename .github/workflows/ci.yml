@@ -23,23 +23,22 @@ jobs:
   verify:
     if: github.event.deleted != true
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, windows-2025, macos-15]
-    env:
-      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: go mod download
-      - run: go mod verify
-      - run: go vet ./...
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path client/Cargo.toml --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path client/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --all-targets
+      - run: cargo test --locked --manifest-path client/Cargo.toml
       - name: Descargar UCI y comprobar su SHA-256
         if: runner.os == 'Linux' && inputs.with_uci
         run: |
@@ -47,7 +46,9 @@ jobs:
           curl -fsSL --retry 3 'https://archive.ics.uci.edu/static/public/542/internet+firewall+data.zip' -o uci.zip
           echo '9865aa2f47a269b4d76c48ea33f30c3a050da855b9ab7a5d218fe560eff9470a  uci.zip' | sha256sum --check
           echo "LOGANALYSIS_UCI=$RUNNER_TEMP/uci.zip" >> "$GITHUB_ENV"
-      - run: go test -count=1 -shuffle=on -cover ./...
+      - name: Comprobar la muestra opcional con Rust
+        if: runner.os == 'Linux' && inputs.with_uci
+        run: cargo test --locked --release --test uci -- --ignored
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: runner.os == 'Linux'
         with:
@@ -57,54 +58,82 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           node --check web/app.js
+          node --check web/queries.js
+          node --check web/traffic.js
+          node --check web/boot.js
+          node --check tests/ui_queries.cjs
+          node --check tests/traffic.cjs
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
-          go build -o "$RUNNER_TEMP/LogAnalysis" .
-          BROWSER_PATH="$(command -v google-chrome)" node tests/ui.cjs "$RUNNER_TEMP/LogAnalysis"
+          cargo build --locked --bin LogAnalysis
+          export BROWSER_PATH="$(command -v google-chrome)"
+          node tests/ui.cjs ./target/debug/LogAnalysis
+          node tests/ui_queries.cjs ./target/debug/LogAnalysis
+          node tests/traffic.cjs ./target/debug/LogAnalysis
 
   package:
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [windows-amd64, linux-amd64, linux-arm64, darwin-amd64, darwin-arm64]
-    env:
-      TARGET: ${{ matrix.target }}
+    if: github.event.deleted != true
+    runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Comprobar la versión de la aplicación y del cliente
+        run: |
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $client = (cargo metadata --locked --manifest-path client/Cargo.toml --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if (!$version -or $client -ne $version) { throw 'Versiones de Cargo incompatibles' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'Etiqueta incompatible con Cargo' }
+      - run: cargo run --locked --release --bin package
+      - name: Comprobar el ZIP y sus ejecutables
+        run: |
+          $zip = 'dist/rust/LogAnalysis-windows-amd64.zip'
+          if ((Get-FileHash $zip).Hash -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw 'SHA-256 incorrecto' }
+          Expand-Archive -LiteralPath $zip -DestinationPath portable
+          foreach ($item in 'README.md','CTFs/README.md','docs/INSTALACION.md','LICENSE') {
+            if ((Get-FileHash "portable/$item").Hash -ne (Get-FileHash $item).Hash) { throw $item }
+          }
+          ./portable/LogAnalysis.exe -help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:RTK_TELEMETRY_DISABLED = '1'
+          ./portable/rtk.exe --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          go-version-file: go.mod
-      - name: Empaquetar y comprobar el ZIP
+          node-version: '24'
+          package-manager-cache: false
+      - name: Comprobar enlaces y capturas del ZIP extraído
+        run: node tests/portable.cjs ./portable
+      - name: Intercambiar casos con el paquete publicado de v0.5.0
         run: |
-          go run ./cmd/package -os "${TARGET%-*}" -arch "${TARGET#*-}"
-          cd dist
-          unzip -t "LogAnalysis-$TARGET.zip"
-          unzip -p "LogAnalysis-$TARGET.zip" README.md | cmp - ../README.md
-          unzip -p "LogAnalysis-$TARGET.zip" CTFs/README.md | cmp - ../CTFs/README.md
-          unzip -p "LogAnalysis-$TARGET.zip" docs/INSTALACION.md | cmp - ../docs/INSTALACION.md
-          sha256sum "LogAnalysis-$TARGET.zip" > "LogAnalysis-$TARGET.zip.sha256"
-      - name: Probar el RTK incluido en Linux
-        if: matrix.target == 'linux-amd64'
+          $zip = "$env:RUNNER_TEMP/v050.zip"
+          curl.exe -fsSL --retry 3 'https://github.com/Luzvader/LogAnalysis-GUI/releases/download/v0.5.0/LogAnalysis-windows-amd64.zip' -o $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash $zip).Hash -ne 'f4fad4eab2010849e01ec6df995b6d3b481434a58600eca7f3fb5206e6eec5c7') { throw 'SHA-256 incorrecto para v0.5.0' }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/v050"
+          node tests/compat.cjs "$env:RUNNER_TEMP/v050/LogAnalysis.exe" ./portable/LogAnalysis.exe
+      - name: Probar el ZIP de Windows con Edge y el RTK incluido
         run: |
-          unzip -q "dist/LogAnalysis-$TARGET.zip" -d "$RUNNER_TEMP/portable"
-          go test -c -o "$RUNNER_TEMP/portable/assistant.test" ./internal/assistant
-          TEST_RTK=1 "$RUNNER_TEMP/portable/assistant.test" -test.v
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:BROWSER_PATH = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $env:TEST_RTK = '1'
+          foreach ($test in 'ui','ui_queries','traffic') {
+            node "tests/$test.cjs" ./portable/LogAnalysis.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: LogAnalysis-${{ matrix.target }}
+          name: LogAnalysis-windows-amd64
           path: |
-            dist/LogAnalysis-${{ matrix.target }}.zip
-            dist/LogAnalysis-${{ matrix.target }}.zip.sha256
+            dist/rust/LogAnalysis-windows-amd64.zip
+            dist/rust/LogAnalysis-windows-amd64.zip.sha256
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
 
   release:
-    needs: package
+    needs: [verify, package]
     if: github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -113,17 +142,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: LogAnalysis-*
-          merge-multiple: true
-      - name: Comprobar los cinco paquetes
+          name: LogAnalysis-windows-amd64
+      - name: Verificar el paquete de Windows x64
         run: |
-          for target in windows-amd64 linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-            sha256sum "LogAnalysis-$target.zip" | cmp - "LogAnalysis-$target.zip.sha256"
-          done
-          sha256sum LogAnalysis-*.zip > SHA256SUMS.txt
+          unzip -tq LogAnalysis-windows-amd64.zip
+          sha256sum LogAnalysis-windows-amd64.zip > SHA256SUMS.txt
+          cmp SHA256SUMS.txt LogAnalysis-windows-amd64.zip.sha256
       - name: Crear la publicación de la etiqueta existente
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes LogAnalysis-*.zip SHA256SUMS.txt
+            --verify-tag --generate-notes --title "LogAnalysis $GITHUB_REF_NAME · Windows x64" \
+            --notes "Paquete portable para Windows x64. Extrae el ZIP completo. Consulta la [guía de instalación y actualización](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/INSTALACION.md) antes de abrir un caso anterior." \
+            LogAnalysis-windows-amd64.zip SHA256SUMS.txt
